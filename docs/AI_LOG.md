@@ -256,3 +256,15 @@ This log records every user prompt verbatim alongside a factual summary of actio
 - Implemented `tests/e2e/assessment.spec.js` covering `UC-01` through `UC-06`: invalid/empty onboarding, happy path (`start` → `Tab` indent → `blur`/`focus` → `paste` >100 chars → `submit` → Basic-auth reviewer verification & scoring), mid-test `reload` without spurious blur, double submit `409` & Back/Reload protection, hard expiration auto-submit at `00:00`, and offline-at-zero lock + `online` recovery.
 - Caught and fixed a real race bug in `components/CodeEditor.jsx`: moved `Tab` caret restoration from async `requestAnimationFrame` to synchronous `useLayoutEffect` (logged in `docs/BUG_LOG.md`), and filtered the Playwright alert locator past Next.js's built-in `__next-route-announcer__`.
 - Ran `npm run build` (0 warnings), `npm run test:e2e` (6/6 passed in 23.2s), `npm run test:e2e -- --repeat-each=3` (18/18 passed in 1.0m), `npm run lint` (0 errors), and `npm run test` (9 files, 31 tests passed; E2E specs excluded from Vitest).
+
+---
+
+## Prompt 13
+
+> continue
+
+**Summary:** Executed **Checkpoint 10** (Documentation, walkthrough screenshots, clean-clone audit, and final verification):
+- Added `scripts/capture-screenshots.mjs` (separate from `test:e2e`) and generated 6 walkthrough PNGs in `docs/screenshots/` (`01-onboarding.png` through `06-reviewer-audit.png`).
+- Completed `docs/WALKTHROUGH.md`, `docs/TEST_MATRIX.md` (20 automated `Pass` rows across `UC-01`–`UC-06` + 6 manual `Not run` rows), `docs/BUG_LOG.md` (6 entries covering bugs found and edge cases designed for), and `README.md` (fresh-clone setup, Mermaid architecture diagram, rationale, verified commands/coverage, trade-offs, limitations, and AI disclosure placeholders).
+- Clean temporary-folder clone audit caught a fresh-install `node-gyp rebuild` failure on `better-sqlite3@13.2.0` when `package-lock.json` omitted `"gypfile": false`; added `.npmrc` (`ignore-scripts=true`), logged Entry 6 in `docs/BUG_LOG.md`, updated `README.md`, and re-verified the clean temp-folder audit (`npm install`, `playwright install chromium`, `npm run lint`, `npm run test`, `npm run build`, `npm run test:e2e`) with all steps exiting `0`.
+- Ran final workspace verification: `npm run lint` (0 errors), `npm run test:coverage` (9 files, 31 tests passed; `84.01%` statements), `npm run build` (0 warnings; DB pages/routes marked `ƒ Dynamic`), and `npm run test:e2e` (6/6 passed in `24.1s`).

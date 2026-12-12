@@ -1,36 +1,129 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# TestX — Proctored Technical Assessment Web App
 
-## Getting Started
+A timed, single-question proctored coding assessment platform built with **Next.js (App Router)**, **React**, **SQLite (`better-sqlite3`)**, **Vitest**, and **Playwright**.
 
-First, run the development server:
+---
 
+## Fresh-Clone Setup
+
+### Prerequisites
+- **Node.js `>= 22.12.0`** (verify with `node -v`)
+- **npm**
+
+### 1. Install dependencies
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+```
+> `.npmrc` sets `ignore-scripts=true` so `better-sqlite3` uses its bundled N-API prebuilt binary on Windows, macOS, and Linux without requiring C++ build tools.
+
+### 2. Configure environment variables
+Copy `.env.example` to `.env.local` and set a strong `REVIEWER_PASSWORD` (reviewer pages and APIs deny access whenever `REVIEWER_PASSWORD` is unset):
+
+- **macOS / Linux:**
+  ```bash
+  cp .env.example .env.local
+  ```
+- **Windows (PowerShell):**
+  ```powershell
+  Copy-Item .env.example .env.local
+  ```
+
+Edit `.env.local`:
+```env
+REVIEWER_PASSWORD=your-strong-reviewer-password
+DATABASE_PATH=./data/assessment.db
+ASSESSMENT_DURATION_SECONDS=900
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### 3. Install Playwright Chromium (for E2E tests)
+```bash
+npx playwright install chromium
+```
 
-You can start editing the page by modifying `app/page.js`. The page auto-updates as you edit the file.
+### 4. Build and run
+```bash
+npm run build
+npm run start
+```
+For local development:
+```bash
+npm run dev
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+- **Candidate onboarding:** `http://localhost:3000/`
+- **Candidate workspace:** `http://localhost:3000/assessment`
+- **Reviewer roster (HTTP Basic Auth; any non-empty username + `REVIEWER_PASSWORD`):** `http://localhost:3000/reviewer`
 
-## Learn More
+---
 
-To learn more about Next.js, take a look at the following resources:
+## Architecture & Framework Rationale
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+### Why this stack
+- **Next.js App Router + Route Handlers:** Provides server-rendered dynamic reviewer pages (`dynamic = "force-dynamic"`), `proxy.js` HTTP Basic authentication at the request boundary, and thin REST endpoints in one cohesive JavaScript codebase.
+- **SQLite (`better-sqlite3`):** Zero-config embedded persistence with ACID transactions, `WAL` mode, `foreign_keys = ON`, and atomic `UPDATE ... WHERE submitted_at IS NULL` single-submission guarantees.
+- **Framework-free domain & client modules (`lib/services/`, `lib/client/`):** Business rules (expiry, 10s grace period, flag heuristics, syntax tokenization) and browser telemetry/resilience (focus state machine, persistent event queue, server-synced clock, submission retry manager) are isolated from React so Vitest can test edge cases deterministically.
+- **Vitest + Playwright:** Fast unit/integration verification against temporary SQLite files and full end-to-end verification against production `next start` servers.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+### Architecture Diagram
 
-## Deploy on Vercel
+```mermaid
+flowchart LR
+  C["Candidate Browser (/ and /assessment)"] -->|"localStorage + Web Locks + Queue"| CL["lib/client (clock, focus, queue, submit)"]
+  CL -->|"Bearer Token JSON APIs"| API["app/api/sessions/*"]
+  R["Reviewer Browser (/reviewer*)"] -->|"HTTP Basic Auth"| PX["proxy.js"]
+  PX -->|"Authorized"| RP["Reviewer Pages & APIs"]
+  API --> SVC["lib/services (rules, validation, auth)"]
+  RP --> SVC
+  SVC --> DB["lib/db (SQLite WAL + FK)"]
+  DB --> FILE[("data/assessment.db")]
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+---
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Commands & Verified Results
+
+All scripts avoid inline environment variables so they run identically on Windows, macOS, and Linux.
+
+| Command | Purpose | Verified Result |
+| --- | --- | --- |
+| `npm run lint` | Run ESLint (`eslint-config-next`) | Passed (`0` errors, `0` warnings) |
+| `npm run test` | Run Vitest unit & integration suites (`tests/unit`, `tests/integration`) | `9` files, `31` tests passed |
+| `npm run test:coverage` | Run Vitest with V8 coverage (`@vitest/coverage-v8`) | `9` files, `31` tests passed (`84.01%` statements, `72.56%` branches, `84.51%` functions) |
+| `npm run build` | Production build (all DB-backed pages/GET APIs marked `ƒ Dynamic`) | Compiled cleanly (`0` warnings) |
+| `npm run test:e2e` | Run Playwright E2E suite against 2 production servers (`900s` & `6s` duration) | `6 passed` (`18 passed` across `--repeat-each=3`) |
+
+---
+
+## Assumptions & Trade-offs
+
+- **One attempt per normalized email:** Repeat starts with the same email return `409 Conflict` so candidates cannot reset the authoritative server clock.
+- **Any non-empty Basic Auth username:** `proxy.js` and reviewer API routes accept any non-empty username paired with `REVIEWER_PASSWORD` using constant-time SHA-256 digest comparison.
+- **Simulated visual heartbeat:** Periodic snapshots draw a `160x120` JPEG canvas frame with the server timestamp rather than requesting real `getUserMedia` camera permissions.
+- **Single-tab Web Lock in queued mode:** `acquireWorkspaceLock` requests an exclusive lock in queued mode and releases it on effect cleanup so React StrictMode double mounts in development never self-block, while concurrent second tabs remain blocked and idle.
+- **Client clock tamper resistance:** Countdown display and event `client_ts` stamps derive from `serverNow + (performance.now() - anchor)` and re-sync on visibility/API responses, rather than trusting `Date.now()`.
+
+---
+
+## Known Limitations
+
+- **Client telemetry can be blocked or spoofed:** Browser extensions, DevTools, or altered client code can suppress or forge client-side events; server deadlines (`expires_at + 10s grace`) remain authoritative.
+- **Snapshots are simulated:** Canvas frames demonstrate the periodic capture and audit pipeline rather than real webcam or screen recording.
+- **Second devices are undetectable:** Using an external phone or secondary computer outside the browser session cannot be observed by client-side telemetry.
+
+---
+
+## Documentation
+
+- [Visual Walkthrough & Screenshots](docs/WALKTHROUGH.md)
+- [Test Case Matrix (`UC-01`–`UC-06` + Manual Rows)](docs/TEST_MATRIX.md)
+- [Bug & Edge-Case Log](docs/BUG_LOG.md)
+- [AI Collaboration Log](docs/AI_LOG.md)
+
+---
+
+## AI Usage Disclosure
+
+I used Claude to help write this brief and Google Antigravity to generate code, tests and docs.
+
+- **AI Chat Link:** `[INSERT_CHAT_LINK_HERE]`
+- **What I Personally Reviewed or Changed:** `[INSERT_WHAT_YOU_PERSONALLY_REVIEWED_OR_CHANGED]`
