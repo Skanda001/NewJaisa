@@ -207,3 +207,15 @@ This log records every user prompt verbatim alongside a factual summary of actio
 - Applied `TestX` branding across `app/layout.js`, `components/OnboardingForm.jsx`, and `components/AssessmentWorkspace.jsx` (keeping npm package name `new_jaisa` lowercase per setup rules).
 - Added unit tests in `tests/unit/telemetry.test.js` covering focus alternation, reload vs navigation, clipboard/drop zero/throw safety, canvas snapshot, queue batching, single-flight concurrency, in-flight append preservation, and 3-retry cap.
 - Ran `npm run lint` (0 errors), `npm run test:coverage` (7 files, 26 tests passed), and `npm run build` (0 warnings).
+
+---
+
+## Prompt 9
+
+> continue
+
+**Summary:** Executed **Checkpoint 6** (Submission, offline retry, and restore):
+- Implemented `lib/client/submission.js` (`createSubmitManager`, `computeBackoffMs`) enforcing single-flight submission, persistent `pendingSubmit` caching from the first submit attempt, pre-submit telemetry flush, exponential backoff on network/5xx errors, `online` retry trigger, `200`/`409` completion cleanup, and permanent retry halt (preserving cache) on non-409 4xx responses.
+- Updated `lib/client/storage.js` (`hasActiveOrPendingSession`) and `components/AssessmentWorkspace.jsx` so manual submit, deadline auto-submit, and page reloads lock the editor/button with the cached final code, skip telemetry if already pending submission, show a `role="alert"` retry banner, recover on `online` / reload, and prevent Back/bfcache reopening after submission.
+- Added unit tests in `tests/unit/submission.test.js` covering exponential backoff, `online` recovery, `409` idempotent completion, non-409 `4xx` stop + cache preservation, and single-flight concurrency.
+- Ran `npm run lint` (0 errors), `npm run test:coverage` (8 files, 29 tests passed), and `npm run build` (0 warnings).

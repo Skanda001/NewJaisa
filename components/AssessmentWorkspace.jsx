@@ -4,11 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import CodeEditor from "@/components/CodeEditor.jsx";
-import {
-  ApiError,
-  fetchSessionMe,
-  submitAssessment,
-} from "@/lib/client/api.js";
+import { ApiError, fetchSessionMe } from "@/lib/client/api.js";
 import {
   buildClipboardPayload,
   extractDropLength,
@@ -32,10 +28,12 @@ import {
   getActiveSession,
   getDraftCode,
   getLastCompleted,
+  getPendingSubmission,
   setActiveSession,
   setDraftCode,
   setLastCompleted,
 } from "@/lib/client/storage.js";
+import { createSubmitManager } from "@/lib/client/submission.js";
 import { ASSESSMENT_QUESTION, STARTER_CODE } from "@/lib/services/constants.js";
 import styles from "./AssessmentWorkspace.module.css";
 
@@ -57,17 +55,18 @@ export default function AssessmentWorkspace() {
 
   const clockRef = useRef(null);
   const codeRef = useRef(code);
-  const submitInFlightRef = useRef(false);
   const deadlineCancelRef = useRef(null);
+  const displayTimerRef = useRef(null);
   const queueRef = useRef(null);
   const trackerRef = useRef(null);
+  const submitManagerRef = useRef(null);
   const telemetryTimersRef = useRef({ snapshot: null, flush: null });
 
   useEffect(() => {
     codeRef.current = code;
   }, [code]);
 
-  const stopTelemetry = useCallback(() => {
+  const stopTelemetryAndTimers = useCallback(() => {
     trackerRef.current?.stop();
     if (telemetryTimersRef.current.snapshot) {
       clearInterval(telemetryTimersRef.current.snapshot);
@@ -77,59 +76,45 @@ export default function AssessmentWorkspace() {
       clearInterval(telemetryTimersRef.current.flush);
       telemetryTimersRef.current.flush = null;
     }
+    if (displayTimerRef.current) {
+      clearInterval(displayTimerRef.current);
+      displayTimerRef.current = null;
+    }
+    deadlineCancelRef.current?.();
+    deadlineCancelRef.current = null;
   }, []);
 
   const finishSubmission = useCallback(
     (sessionId, result) => {
-      stopTelemetry();
+      stopTelemetryAndTimers();
       clearSessionStorage(sessionId);
       const completed = {
-        submittedAt: result.submittedAt ?? Date.now(),
-        late: Boolean(result.late),
+        submittedAt: result?.submittedAt ?? Date.now(),
+        late: Boolean(result?.late),
       };
       setLastCompleted(completed);
       setReceipt(completed);
+      setSubmitting(false);
       setPhase("submitted");
     },
-    [stopTelemetry]
+    [stopTelemetryAndTimers]
   );
 
-  const performSubmit = useCallback(
-    async (targetSession) => {
-      if (!targetSession || submitInFlightRef.current) {
-        return;
-      }
-      submitInFlightRef.current = true;
-      setLocked(true);
-      setSubmitting(true);
-      setSubmitAlert("");
-      stopTelemetry();
-
-      try {
-        await queueRef.current?.flushAllBeforeSubmit({ maxAttempts: 3 });
-        const result = await submitAssessment(
-          targetSession.token,
-          codeRef.current
-        );
-        finishSubmission(targetSession.sessionId, result);
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 409) {
-          finishSubmission(targetSession.sessionId, {
-            submittedAt: Date.now(),
-            late: false,
-          });
-          return;
+  // Guard browser back/bfcache navigation after submission.
+  useEffect(() => {
+    function handleGlobalPageShow() {
+      const active = getActiveSession();
+      if (!active?.token) {
+        const completed = getLastCompleted();
+        if (completed) {
+          setReceipt(completed);
+          setPhase("submitted");
         }
-        setSubmitAlert(
-          err?.message || "Submission failed. Please retry submitting."
-        );
-      } finally {
-        submitInFlightRef.current = false;
-        setSubmitting(false);
       }
-    },
-    [finishSubmission, stopTelemetry]
-  );
+    }
+    window.addEventListener("pageshow", handleGlobalPageShow);
+    return () => window.removeEventListener("pageshow", handleGlobalPageShow);
+  }, []);
 
   // Restore session on mount and enforce single-tab lock.
   useEffect(() => {
@@ -180,7 +165,10 @@ export default function AssessmentWorkspace() {
         if (cancelled) {
           return;
         }
-        if (err instanceof ApiError && (err.status === 401 || err.status === 404)) {
+        if (
+          err instanceof ApiError &&
+          (err.status === 401 || err.status === 404)
+        ) {
           clearSessionStorage(stored.sessionId);
           clearLastCompleted();
           router.replace("/");
@@ -189,10 +177,27 @@ export default function AssessmentWorkspace() {
         clockRef.current = createServerClock(stored.serverNow ?? Date.now());
       }
 
-      const savedDraft = getDraftCode(resolvedSession.sessionId);
-      const initialCode = savedDraft ?? STARTER_CODE;
-      setCode(initialCode);
-      codeRef.current = initialCode;
+      const pending = getPendingSubmission(resolvedSession.sessionId);
+      if (pending) {
+        const finalCode = pending.code ?? STARTER_CODE;
+        setCode(finalCode);
+        codeRef.current = finalCode;
+        setLocked(true);
+        if (pending.status === "failed_permanent") {
+          setSubmitAlert(
+            `Submission rejected and automatic retries have stopped: ${pending.errorMessage} Your cached solution remains preserved.`
+          );
+        } else if (pending.lastError) {
+          setSubmitAlert(
+            `Submission paused offline (${pending.lastError}). Retrying automatically...`
+          );
+        }
+      } else {
+        const savedDraft = getDraftCode(resolvedSession.sessionId);
+        const initialCode = savedDraft ?? STARTER_CODE;
+        setCode(initialCode);
+        codeRef.current = initialCode;
+      }
 
       const initialRemaining = getRemainingMs(
         resolvedSession.expiresAt,
@@ -224,10 +229,74 @@ export default function AssessmentWorkspace() {
     };
   }, [router]);
 
-  // Countdown, telemetry tracking, snapshot schedule, and queue flushing when active.
+  // Active workspace lifecycle: submit manager, telemetry, countdown, and online recovery.
   useEffect(() => {
     if (phase !== "active" || !session) {
       return;
+    }
+
+    const queue = createEventQueue({
+      sessionId: session.sessionId,
+      token: session.token,
+      onServerSync: (serverNow) => {
+        clockRef.current = syncServerClock(clockRef.current, serverNow);
+      },
+      onAlreadySubmitted: () => {
+        finishSubmission(session.sessionId, {
+          submittedAt: Date.now(),
+          late: false,
+        });
+      },
+    });
+    queueRef.current = queue;
+
+    const submitManager = createSubmitManager({
+      sessionId: session.sessionId,
+      token: session.token,
+      queue,
+      onLocked: (finalCode) => {
+        stopTelemetryAndTimers();
+        setLocked(true);
+        if (typeof finalCode === "string") {
+          setCode(finalCode);
+          codeRef.current = finalCode;
+        }
+      },
+      onBeforeAttempt: () => {
+        setSubmitting(true);
+      },
+      onRetryScheduled: ({ attempts, delayMs, message }) => {
+        setSubmitting(false);
+        setSubmitAlert(
+          `Unable to reach server (${message}). Your solution is cached locally and will retry automatically in ${Math.max(
+            1,
+            Math.ceil(delayMs / 1000)
+          )}s (attempt ${attempts}).`
+        );
+      },
+      onPermanentError: (message) => {
+        setSubmitting(false);
+        setSubmitAlert(
+          `Submission rejected and automatic retries have stopped: ${message} Your cached solution remains preserved.`
+        );
+      },
+      onSuccess: (result) => {
+        finishSubmission(session.sessionId, result);
+      },
+    });
+    submitManagerRef.current = submitManager;
+
+    function handleOnline() {
+      submitManager.triggerOnlineRetry();
+    }
+    window.addEventListener("online", handleOnline);
+
+    // If a submit was already started before reload, resume it without restarting telemetry.
+    if (submitManager.resumeOnLoad()) {
+      return () => {
+        submitManager.dispose();
+        window.removeEventListener("online", handleOnline);
+      };
     }
 
     function updateDisplay() {
@@ -246,25 +315,10 @@ export default function AssessmentWorkspace() {
         clock: clockRef.current,
         onExpire: () => {
           updateDisplay();
-          performSubmit(session);
+          submitManager.initiate(codeRef.current);
         },
       });
     }
-
-    const queue = createEventQueue({
-      sessionId: session.sessionId,
-      token: session.token,
-      onServerSync: (serverNow) => {
-        clockRef.current = syncServerClock(clockRef.current, serverNow);
-      },
-      onAlreadySubmitted: () => {
-        finishSubmission(session.sessionId, {
-          submittedAt: Date.now(),
-          late: false,
-        });
-      },
-    });
-    queueRef.current = queue;
 
     const tracker = createFocusTracker({
       sessionId: session.sessionId,
@@ -287,22 +341,16 @@ export default function AssessmentWorkspace() {
     captureAndEnqueueSnapshot();
     queue.flushOnce({ keepalive: false });
 
-    const snapshotTimer = setInterval(
-      captureAndEnqueueSnapshot,
-      SNAPSHOT_INTERVAL_MS
-    );
-    const flushTimer = setInterval(() => {
-      queue.flushOnce({ keepalive: false });
-    }, FLUSH_INTERVAL_MS);
-
     telemetryTimersRef.current = {
-      snapshot: snapshotTimer,
-      flush: flushTimer,
+      snapshot: setInterval(captureAndEnqueueSnapshot, SNAPSHOT_INTERVAL_MS),
+      flush: setInterval(() => {
+        queue.flushOnce({ keepalive: false });
+      }, FLUSH_INTERVAL_MS),
     };
 
     updateDisplay();
     armDeadlineTimer();
-    const displayTimer = setInterval(updateDisplay, 250);
+    displayTimerRef.current = setInterval(updateDisplay, 250);
 
     function onWindowBlur() {
       tracker.handleAway("blur");
@@ -349,22 +397,32 @@ export default function AssessmentWorkspace() {
     document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
-      stopTelemetry();
-      clearInterval(displayTimer);
-      deadlineCancelRef.current?.();
+      submitManager.dispose();
+      stopTelemetryAndTimers();
+      window.removeEventListener("online", handleOnline);
       window.removeEventListener("blur", onWindowBlur);
       window.removeEventListener("focus", onWindowFocus);
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("pageshow", onPageShow);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [phase, session, performSubmit, finishSubmission, stopTelemetry]);
+  }, [phase, session, finishSubmission, stopTelemetryAndTimers]);
 
   function handleCodeChange(nextCode) {
+    if (locked) {
+      return;
+    }
     setCode(nextCode);
     if (session?.sessionId) {
       setDraftCode(session.sessionId, nextCode);
     }
+  }
+
+  function handleManualSubmit() {
+    if (!session || locked || submitManagerRef.current?.isInFlight()) {
+      return;
+    }
+    submitManagerRef.current?.initiate(codeRef.current);
   }
 
   function handleEditorPaste(event) {
@@ -433,6 +491,12 @@ export default function AssessmentWorkspace() {
   }
 
   const isUrgent = remainingMs <= 60_000;
+  let buttonLabel = "Submit Assessment";
+  if (submitting) {
+    buttonLabel = "Submitting...";
+  } else if (locked) {
+    buttonLabel = "Submission Locked";
+  }
 
   return (
     <div className={styles.page}>
@@ -470,10 +534,10 @@ export default function AssessmentWorkspace() {
             <button
               type="button"
               className={styles.submitBtn}
-              onClick={() => performSubmit(session)}
+              onClick={handleManualSubmit}
               disabled={submitting || locked}
             >
-              {submitting ? "Submitting..." : "Submit Assessment"}
+              {buttonLabel}
             </button>
           </div>
         </div>
