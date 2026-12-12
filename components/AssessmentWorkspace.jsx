@@ -10,6 +10,11 @@ import {
   submitAssessment,
 } from "@/lib/client/api.js";
 import {
+  buildClipboardPayload,
+  extractDropLength,
+  extractPasteLength,
+} from "@/lib/client/clipboard.js";
+import {
   createServerClock,
   formatCountdown,
   getRemainingMs,
@@ -17,7 +22,10 @@ import {
   scheduleDeadlineTimer,
   syncServerClock,
 } from "@/lib/client/clock.js";
+import { createEventQueue } from "@/lib/client/eventQueue.js";
+import { createFocusTracker } from "@/lib/client/focusTracker.js";
 import { acquireWorkspaceLock } from "@/lib/client/lock.js";
+import { captureSimulatedSnapshot } from "@/lib/client/snapshot.js";
 import {
   clearLastCompleted,
   clearSessionStorage,
@@ -31,6 +39,9 @@ import {
 import { ASSESSMENT_QUESTION, STARTER_CODE } from "@/lib/services/constants.js";
 import styles from "./AssessmentWorkspace.module.css";
 
+const SNAPSHOT_INTERVAL_MS = 30_000;
+const FLUSH_INTERVAL_MS = 4_000;
+
 export default function AssessmentWorkspace() {
   const router = useRouter();
   const [phase, setPhase] = useState("loading"); // loading | blocked | active | submitted
@@ -42,26 +53,46 @@ export default function AssessmentWorkspace() {
   const [submitting, setSubmitting] = useState(false);
   const [submitAlert, setSubmitAlert] = useState("");
   const [receipt, setReceipt] = useState(null);
+  const [latestSnapshotUrl, setLatestSnapshotUrl] = useState("");
 
   const clockRef = useRef(null);
   const codeRef = useRef(code);
   const submitInFlightRef = useRef(false);
   const deadlineCancelRef = useRef(null);
+  const queueRef = useRef(null);
+  const trackerRef = useRef(null);
+  const telemetryTimersRef = useRef({ snapshot: null, flush: null });
 
   useEffect(() => {
     codeRef.current = code;
   }, [code]);
 
-  const finishSubmission = useCallback((sessionId, result) => {
-    clearSessionStorage(sessionId);
-    const completed = {
-      submittedAt: result.submittedAt ?? Date.now(),
-      late: Boolean(result.late),
-    };
-    setLastCompleted(completed);
-    setReceipt(completed);
-    setPhase("submitted");
+  const stopTelemetry = useCallback(() => {
+    trackerRef.current?.stop();
+    if (telemetryTimersRef.current.snapshot) {
+      clearInterval(telemetryTimersRef.current.snapshot);
+      telemetryTimersRef.current.snapshot = null;
+    }
+    if (telemetryTimersRef.current.flush) {
+      clearInterval(telemetryTimersRef.current.flush);
+      telemetryTimersRef.current.flush = null;
+    }
   }, []);
+
+  const finishSubmission = useCallback(
+    (sessionId, result) => {
+      stopTelemetry();
+      clearSessionStorage(sessionId);
+      const completed = {
+        submittedAt: result.submittedAt ?? Date.now(),
+        late: Boolean(result.late),
+      };
+      setLastCompleted(completed);
+      setReceipt(completed);
+      setPhase("submitted");
+    },
+    [stopTelemetry]
+  );
 
   const performSubmit = useCallback(
     async (targetSession) => {
@@ -72,8 +103,10 @@ export default function AssessmentWorkspace() {
       setLocked(true);
       setSubmitting(true);
       setSubmitAlert("");
+      stopTelemetry();
 
       try {
+        await queueRef.current?.flushAllBeforeSubmit({ maxAttempts: 3 });
         const result = await submitAssessment(
           targetSession.token,
           codeRef.current
@@ -95,7 +128,7 @@ export default function AssessmentWorkspace() {
         setSubmitting(false);
       }
     },
-    [finishSubmission]
+    [finishSubmission, stopTelemetry]
   );
 
   // Restore session on mount and enforce single-tab lock.
@@ -153,7 +186,6 @@ export default function AssessmentWorkspace() {
           router.replace("/");
           return;
         }
-        // Offline / 5xx fallback: use cached session timing.
         clockRef.current = createServerClock(stored.serverNow ?? Date.now());
       }
 
@@ -192,7 +224,7 @@ export default function AssessmentWorkspace() {
     };
   }, [router]);
 
-  // Countdown interval, deadline timeout, and visibility re-sync when active.
+  // Countdown, telemetry tracking, snapshot schedule, and queue flushing when active.
   useEffect(() => {
     if (phase !== "active" || !session) {
       return;
@@ -219,15 +251,83 @@ export default function AssessmentWorkspace() {
       });
     }
 
-    updateDisplay();
-    armDeadlineTimer();
+    const queue = createEventQueue({
+      sessionId: session.sessionId,
+      token: session.token,
+      onServerSync: (serverNow) => {
+        clockRef.current = syncServerClock(clockRef.current, serverNow);
+      },
+      onAlreadySubmitted: () => {
+        finishSubmission(session.sessionId, {
+          submittedAt: Date.now(),
+          late: false,
+        });
+      },
+    });
+    queueRef.current = queue;
 
-    const displayTimer = setInterval(updateDisplay, 250);
+    const tracker = createFocusTracker({
+      sessionId: session.sessionId,
+      getTimestamp: () => getServerNow(clockRef.current),
+      emitEvent: (type, payload, ts) => queue.enqueue(type, payload, ts),
+    });
+    trackerRef.current = tracker;
+    tracker.restoreOnLoad();
 
-    async function handleVisibilityChange() {
-      if (document.visibilityState !== "visible") {
+    function captureAndEnqueueSnapshot() {
+      if (tracker.getState().stopped) {
         return;
       }
+      const ts = getServerNow(clockRef.current);
+      const dataUrl = captureSimulatedSnapshot(ts);
+      setLatestSnapshotUrl(dataUrl);
+      queue.enqueue("snapshot", { dataUrl }, ts);
+    }
+
+    captureAndEnqueueSnapshot();
+    queue.flushOnce({ keepalive: false });
+
+    const snapshotTimer = setInterval(
+      captureAndEnqueueSnapshot,
+      SNAPSHOT_INTERVAL_MS
+    );
+    const flushTimer = setInterval(() => {
+      queue.flushOnce({ keepalive: false });
+    }, FLUSH_INTERVAL_MS);
+
+    telemetryTimersRef.current = {
+      snapshot: snapshotTimer,
+      flush: flushTimer,
+    };
+
+    updateDisplay();
+    armDeadlineTimer();
+    const displayTimer = setInterval(updateDisplay, 250);
+
+    function onWindowBlur() {
+      tracker.handleAway("blur");
+    }
+
+    function onWindowFocus() {
+      tracker.handleReturn("focus");
+    }
+
+    function onPageHide() {
+      tracker.handlePageHide();
+      queue.flushOnce({ keepalive: true });
+    }
+
+    function onPageShow(event) {
+      tracker.handlePageShow(event);
+    }
+
+    async function onVisibilityChange() {
+      tracker.handleVisibilityChange();
+      if (document.visibilityState === "hidden") {
+        queue.flushOnce({ keepalive: true });
+        return;
+      }
+
       try {
         const me = await fetchSessionMe(session.token);
         if (me.status === "Submitted" || me.submittedAt !== null) {
@@ -242,14 +342,23 @@ export default function AssessmentWorkspace() {
       }
     }
 
-    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("blur", onWindowBlur);
+    window.addEventListener("focus", onWindowFocus);
+    window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("pageshow", onPageShow);
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
+      stopTelemetry();
       clearInterval(displayTimer);
       deadlineCancelRef.current?.();
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("blur", onWindowBlur);
+      window.removeEventListener("focus", onWindowFocus);
+      window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [phase, session, performSubmit, finishSubmission]);
+  }, [phase, session, performSubmit, finishSubmission, stopTelemetry]);
 
   function handleCodeChange(nextCode) {
     setCode(nextCode);
@@ -258,10 +367,34 @@ export default function AssessmentWorkspace() {
     }
   }
 
+  function handleEditorPaste(event) {
+    if (locked || !queueRef.current) {
+      return;
+    }
+    const length = extractPasteLength(event);
+    queueRef.current.enqueue(
+      "clipboard_paste",
+      buildClipboardPayload("paste", length),
+      getServerNow(clockRef.current)
+    );
+  }
+
+  function handleEditorDrop(event) {
+    if (locked || !queueRef.current) {
+      return;
+    }
+    const length = extractDropLength(event);
+    queueRef.current.enqueue(
+      "clipboard_paste",
+      buildClipboardPayload("drop", length),
+      getServerNow(clockRef.current)
+    );
+  }
+
   if (phase === "loading") {
     return (
       <main className={styles.centerCard}>
-        <h1>Loading Assessment...</h1>
+        <h1>Loading TestX Assessment...</h1>
         <p>Restoring your session and synchronizing the server clock.</p>
       </main>
     );
@@ -282,7 +415,7 @@ export default function AssessmentWorkspace() {
   if (phase === "submitted") {
     return (
       <main className={styles.centerCard}>
-        <h1>Assessment Submitted</h1>
+        <h1>TestX Assessment Submitted</h1>
         <p>
           Your solution has been recorded
           {receipt?.late ? " (flagged as submitted after grace period)." : "."}
@@ -306,7 +439,7 @@ export default function AssessmentWorkspace() {
       <header className={styles.topbar}>
         <div className={styles.topbarInner}>
           <div className={styles.identity}>
-            <h1>Coding Assessment</h1>
+            <h1>TestX Assessment</h1>
             <p>
               {session.name} ({session.email})
             </p>
@@ -316,6 +449,14 @@ export default function AssessmentWorkspace() {
             <div className={styles.monitoringBadge}>
               <span className={styles.statusDot} aria-hidden="true" />
               <span>Monitoring active</span>
+              {latestSnapshotUrl && (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={latestSnapshotUrl}
+                  alt="Latest simulated monitoring snapshot"
+                  className={styles.snapshotThumb}
+                />
+              )}
             </div>
 
             <div
@@ -354,7 +495,13 @@ export default function AssessmentWorkspace() {
           </div>
         )}
 
-        <CodeEditor value={code} onChange={handleCodeChange} disabled={locked} />
+        <CodeEditor
+          value={code}
+          onChange={handleCodeChange}
+          disabled={locked}
+          onPaste={handleEditorPaste}
+          onDrop={handleEditorDrop}
+        />
       </main>
     </div>
   );

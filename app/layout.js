@@ -1,7 +1,7 @@
 import "./globals.css";
 
 export const metadata = {
-  title: "Proctored Assessment",
+  title: "TestX — Proctored Assessment",
   description: "Timed technical assessment workspace and reviewer audit portal",
 };
 

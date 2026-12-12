@@ -193,3 +193,17 @@ This log records every user prompt verbatim alongside a factual summary of actio
 - Refactored `OnboardingForm.jsx` to use `useSyncExternalStore` after ESLint `react-hooks/set-state-in-effect` flagged synchronous state initialization in `useEffect`.
 - Added unit tests in `tests/unit/client-core.test.js` covering clock math, deadline timer, storage cleanup, Web Lock StrictMode re-acquisition & second-tab blocking, and `ApiError` handling.
 - Ran `npm run lint` (0 errors), `npm run test:coverage` (6 files, 21 tests passed), `npm run build` (0 warnings), and verified the live `npm run dev` flow in the browser (`/` → start → `/assessment` with editor, Tab indentation, timer, and no false multi-tab lock).
+
+---
+
+## Prompt 8
+
+> continue
+> keep the name as TestX
+
+**Summary:** Executed **Checkpoint 5** (Telemetry) and applied `TestX` app branding:
+- Implemented React-free client telemetry modules in `lib/client/`: `focusTracker.js` (unified `isAway` state machine combining `blur`/`focus`/`visibilitychange`, plus `pagehide`/`pageshow` and reload vs navigation handling), `clipboard.js` (paste and drag-and-drop length extraction without content, returning `0` safely on empty/unavailable data), `snapshot.js` (`160x120` JPEG canvas capture with timestamp drawn on it), and `eventQueue.js` (per-session `localStorage` queue with `<50 KB` batching, single-flight flush, ID-based cleanup, 4xx isolation, and 3-attempt pre-submit flush cap).
+- Wired focus/visibility/pagehide/paste/drop listeners, 30s snapshot capture, 4s batch flush, hidden-tab `keepalive` flush, and live snapshot thumbnail in the `"Monitoring active"` badge inside `components/AssessmentWorkspace.jsx`.
+- Applied `TestX` branding across `app/layout.js`, `components/OnboardingForm.jsx`, and `components/AssessmentWorkspace.jsx` (keeping npm package name `new_jaisa` lowercase per setup rules).
+- Added unit tests in `tests/unit/telemetry.test.js` covering focus alternation, reload vs navigation, clipboard/drop zero/throw safety, canvas snapshot, queue batching, single-flight concurrency, in-flight append preservation, and 3-retry cap.
+- Ran `npm run lint` (0 errors), `npm run test:coverage` (7 files, 26 tests passed), and `npm run build` (0 warnings).

@@ -104,7 +104,7 @@ export default function OnboardingForm() {
     <main className={styles.wrapper}>
       <section className={styles.card} aria-labelledby="onboarding-title">
         <header className={styles.header}>
-          <span className={styles.eyebrow}>Technical Assessment</span>
+          <span className={styles.eyebrow}>TestX Technical Assessment</span>
           <h1 id="onboarding-title" className={styles.title}>
             Candidate Onboarding
           </h1>
