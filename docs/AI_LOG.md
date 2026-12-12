@@ -1,0 +1,156 @@
+# AI Collaboration Log
+
+This log records every user prompt verbatim alongside a factual summary of actions taken.
+
+---
+
+## Prompt 1
+
+> # Task: Build a Proctored Assessment Web App
+>
+> This is a take-home assignment for an "Intern – Engineering & QA" role, timeboxed to 5 hours. It is graded on code quality and architecture (30%), testing and QA (30%), product completeness (25%) and engineering discipline (15%). I have attached the assignment. It is the source of truth: if this brief conflicts with it, tell me before coding. If nothing is attached, ask for it. I must be able to explain all of the code, so keep it simple and readable.
+>
+> ## Hard rules
+> 1. **Never change git state** (no init, add, commit, push, branch, checkout, reset, stash or merge). I handle git. Editing .gitignore is fine.
+> 2. **Stack:** Next.js (App Router) and React, Node.js through route handlers, SQLite, Vitest, Playwright. JavaScript, not TypeScript. CSS Modules or plain CSS.
+> 3. **Packages:** next, react, react-dom, better-sqlite3, vitest, @vitest/coverage-v8, @playwright/test and the scaffold's ESLint packages. Ask before adding anything else.
+> 4. Never say something works unless you ran it. Show the real result.
+> 5. Never delete, skip or weaken a test to make it pass.
+> 6. npm scripts must work on Windows, macOS and Linux (no inline environment variables).
+>
+> ## Setup
+> - Run `node -v` first. It must be 22.12 or newer; if not, stop and tell me.
+> - The folder name must be lowercase, and the folder may contain only `.git`, `.gitignore` or `docs/`. Otherwise stop and tell me.
+> - Scaffold with exactly:
+>   `npx create-next-app@latest . --js --app --eslint --no-tailwind --no-src-dir --no-react-compiler --no-cache-components --import-alias "@/*" --agents-md --disable-git --use-npm --yes`
+>   Keep `--no-cache-components`: with it on, database reads can be prerendered and frozen at build time.
+> - Follow AGENTS.md and check the bundled Next.js docs before using its APIs.
+> - Then: remove the Google Fonts, demo content and unused assets; add `!.env.example`, the database folder, `test-results/` and `playwright-report/` to .gitignore; make ESLint ignore `coverage/**`; configure Vitest with the `@` alias and only the `tests/` folder, so it never picks up Playwright specs; set `engines` in package.json.
+>
+> ## How to work
+> - First reply: a short plan (folders, data model, API request and response shapes, test list, open questions). No code until I approve.
+> - Build in the 10 checkpoints at the end. After each one, stop and report what you built, what you ran and its result, the files changed and a one-line commit message (`feat:`, `test:`, `docs:`, `chore:`). Wait for "continue"; I commit in between.
+> - Write tests together with the code they cover.
+> - Keep `docs/AI_LOG.md`: each of my messages copied word for word, followed by a short factual summary of what you did.
+> - Add to `docs/BUG_LOG.md` as soon as something goes wrong.
+>
+> ## Architecture
+> - `app/`: pages and thin route handlers (parse, validate, call a service, respond)
+> - `lib/services/`: business rules, pure where possible, with the current time passed in
+> - `lib/db/`: schema and parameterized queries; the only layer that touches SQLite. Open the database on first use (not at import), create its folder and tables automatically, enable WAL and foreign keys.
+> - `lib/client/`: focus tracker, event queue, timer logic, API client. Keep the logic free of React so Vitest can test it.
+> - `components/`: UI
+> - `sessions`: id (random UUID), name, email (unique, lowercased), token_hash, consented_at, started_at, expires_at, submitted_at, code, late, score
+> - `events`: session_id, client_event_id (unique per session), seq, type, client_ts, received_at, payload
+> - Every page and GET route that reads the database exports `dynamic = "force-dynamic"`. Confirm they show as Dynamic (ƒ) in the build output.
+>
+> ## Candidate flow
+> **Onboarding (`/`)**: name, email and a consent checkbox for webcam and screen monitoring (state that snapshots are simulated). Start is disabled until consent is ticked and while the request is in flight. Empty, whitespace-only or invalid values show an error and start nothing. The server checks the same, including `consent === true`. One attempt per email: a second start returns 409 with a clear message, so the clock cannot be restarted. If localStorage already holds a token or a pending submission, `/` redirects to `/assessment`. If `GET /api/sessions/me` returns 401 or 404, clear storage and return to `/`; if it reports submitted, clear storage and show the confirmation.
+>
+> **Workspace (`/assessment`)**: one question: "Write a JavaScript function firstUniqueChar(s) that returns the first non-repeating character, or null if there is none." Monospace editor with line numbers, Tab inserts spaces, 20,000 character limit. A "Monitoring active" badge shows the latest snapshot. Never execute candidate code.
+> - **Timer:** derived from the server's expiresAt using the same server-time calculation as event stamps (never the raw computer clock), rounded up so it starts at 15:00, and re-synced when the tab becomes visible. Trigger auto-submit with a one-off `setTimeout` to the deadline, not only the display interval, because browsers throttle intervals in hidden tabs.
+> - **Restore:** token and draft live in localStorage, so refreshing or reopening continues the same session and clock. Only one tab may run the workspace (Web Locks API); a second tab shows a notice and runs no timer or telemetry. Request the lock in queued mode (not `ifAvailable`) and release or abort it in effect cleanup, so React's double mount in development does not block the only tab. Check the workspace in `npm run dev` too.
+> - **Submit:** a button (disabled while in flight) and auto-submit at 00:00, which disables the editor immediately.
+> - **Failure:** from the first submit attempt, manual or automatic, the editor and button stay locked and the cached code is final, also after a reload. On a network or 5xx error, show a retry alert (`role="alert"`) and retry with backoff, on the `online` event and on page load. 200 or 409 means done. Any other 4xx stops retrying, keeps the cache and says so. Only one submit is in flight at a time.
+> - **After submitting:** show a confirmation and clear the token and draft. Reload or Back never reopens the editor.
+>
+> ## Integrity telemetry
+> Types: `integrity_blur`, `integrity_focus`, `clipboard_paste`, `snapshot`.
+> - Combine visibilitychange and window blur/focus behind one "is away" flag, so each switch gives exactly one blur then one focus, strictly alternating, however fast.
+> - A refresh is not a tab switch, but navigating away is. Keep the away state and leaving time in localStorage. On pagehide, save the time and ignore the visibilitychange that follows. On the next load of the same unsubmitted session, only if a leaving time was saved: if already away, record only the focus; else if the navigation type is `reload`, record nothing; else record a blur at the leaving time and a focus now. Then clear the saved time. The refresh e2e test uses a real reload and expects no blur.
+> - Do not use `window.alert` or `confirm`, which can fire blur.
+> - Paste: record character count and timestamp, not content. Record text dragged into the editor the same way, marked as a drop. Empty or unavailable clipboard data records 0 and never throws.
+> - Snapshot: one at start, then every 30 seconds: a 160x120 canvas JPEG with the time drawn on it.
+> - Each event has a client ID and sequence number and stays in localStorage until the server confirms it. Send batches every few seconds and when the page is hidden.
+> - Run one flush at a time and keep each batch under 50 KB. After a response, remove only the acknowledged or rejected IDs from the current queue. Every request has a timeout. Store the queue and draft under the session ID.
+> - To submit: stop the tracker and snapshots, wait for any running flush, send all queued events, then submit. If sending events fails three times, submit anyway.
+> - `keepalive` request bodies are limited to 64 KB in total.
+> - Retry only network and 5xx errors. A rejected event must never block the queue or the submission.
+>
+> ## API
+> - `POST /api/sessions/start`: create the session, start the server clock, return token, expiresAt, serverNow
+> - `POST /api/sessions/events`: Bearer token, batched events
+> - `POST /api/sessions/submit`: Bearer token, finalize
+> - `GET /api/reviewer/sessions`: all attempts
+> - `GET /api/reviewer/sessions/:id`: one session with its event log
+> - Also: `GET /api/sessions/me` (restore) and `PATCH /api/reviewer/sessions/:id/score`
+>
+> Server rules:
+> - The server alone decides deadline, expiry and lateness; ignore client timing for those. Event times are capture times: the client stamps each event in server time (serverNow at the last sync plus `performance.now()` elapsed since), stored as client_ts next to received_at. Order the timeline by seq, which keeps counting across reloads.
+> - Grace period 10 seconds. A first submission after expiresAt + grace is accepted and flagged late.
+> - A second submission returns 409 and changes nothing. Make it atomic (`UPDATE ... WHERE submitted_at IS NULL`).
+> - Events are accepted until submission, then 409. In a batch, store the valid events and report the rejected ones.
+> - A snapshot must be a `data:image/jpeg;base64,` string under a size limit, since the reviewer's browser renders it.
+> - Validate types and sizes. One JSON error shape with 400, 401, 404, 409, 413. Unknown or malformed IDs give 404, never 500.
+>
+> Definitions (pure functions):
+> - Status: **Submitted** (including late), **Expired** (not submitted and past expiry + grace), otherwise **In-Progress**
+> - Flags: more than 3 tab switches; any paste or drop over 100 characters; late submission
+> - Flagged event count: blur events plus large pastes or drops
+>
+> ## Reviewer view
+> - HTTP Basic auth in `proxy.js` for `/reviewer/:path*` and `/api/reviewer/:path*` using `REVIEWER_PASSWORD`. Deny access if unset. Provide `.env.example`.
+> - `/reviewer`: name, email, status tag, score ("Not scored" until set), flagged event count.
+> - `/reviewer/sessions/[id]`: code with line numbers and a small in-house syntax highlighter (React elements, no `dangerouslySetInnerHTML`); a chronological timeline with time since start (+mm:ss), paste lengths, snapshot thumbnails and flagged rows highlighted; summary flags; a 0–100 score input.
+> - Show code and timeline side by side.
+> - Broken JSON, an unknown type or a missing timestamp renders an "Unreadable event" row. Missing data has a fallback too: a "Missing events" row where seq skips, "No telemetry recorded" for an empty log, a placeholder for a snapshot that will not load, and "No return recorded" for a blur without a focus. The page never crashes.
+>
+> Design: clean, simple and consistent. System fonts, labelled inputs, visible focus, comfortable on a laptop screen.
+>
+> ## Testing
+> - **Vitest unit:** expiry and grace boundaries, validation, payload formatting, flags (3 vs 4 switches, 100 vs 101 characters), focus tracker under rapid switching, queue retry and de-duplication, highlighter leaves the text unchanged.
+> - **Vitest integration:** call route handlers against a temporary database with a controlled clock: start, events, submit, double submit, late submit, tampered payloads, corrupt stored event, reviewer auth.
+> - **Playwright**, against a production build with a separate database: happy path (start → focus switch → paste → submit → reviewer verifies), empty onboarding, auto-submit at zero, offline at zero then recovery, refresh mid-test, double submit. Simulate focus changes by dispatching events. Build once, then start the servers. For expiry tests run a second server with a short `ASSESSMENT_DURATION_SECONDS` (server-only, default 900). Use a unique email per test and no fixed sleeps. Run once with `--repeat-each=3` to catch flaky tests.
+> - Put the use case ID in test names ("UC-02: ..."). Every one of UC-01 to UC-06 needs an automated test.
+> - Scripts: `dev`, `build`, `start`, `lint`, `test`, `test:coverage`, `test:e2e`.
+>
+> ## Documentation
+> - `README.md`: setup from a fresh clone (including the env file and `npx playwright install chromium`); framework rationale; a Mermaid architecture diagram; test commands with real results and coverage; assumptions and trade-offs; known limitations (client telemetry can be blocked or spoofed, snapshots are simulated, a second device is undetectable); AI usage disclosure: I used Claude to help write this brief and Google Antigravity to generate code, tests and docs. Leave placeholders for the chat link and for what I personally reviewed or changed. Do not claim I reviewed anything.
+> - `docs/TEST_MATRIX.md`: ID, use case, area, steps, expected, result, automated test. Cover functional, security and edge cases, including refresh mid-test, offline recovery, payload tampering, double submit, two tabs, drag and drop, and a changed computer clock. Mark "Pass" only for what was run; leave manual-only rows (8 at most) "Not run" for me.
+> - `docs/BUG_LOG.md`: at least 3 entries with symptom, root cause, fix and covering test. Label each "bug found" or "edge case designed for". Never invent a bug.
+> - `docs/WALKTHROUGH.md`: visual guide to every candidate and reviewer screen, with screenshots generated by a Playwright script into `docs/screenshots/`, separate from `test:e2e`.
+>
+> ## Checkpoints
+> 1. Scaffold, configuration, cleanup
+> 2. Database layer and business rules, with unit tests
+> 3. API routes, with integration tests
+> 4. Onboarding, editor and timer
+> 5. Telemetry
+> 6. Submission, offline retry, restore
+> 7. Reviewer auth and roster
+> 8. Session audit view
+> 9. Playwright suite
+> 10. Docs, screenshots and final audit: show evidence for each of UC-01 to UC-06; copy the project (without node_modules, .next, database or local env files) to a temporary folder and follow the README exactly; then run lint, tests, end-to-end tests and build, and report the real results.
+>
+> Pace for 5 hours: finish checkpoints 1–3 by 1:00, 4–6 by 2:15, 7–8 by 3:00, 9 by 3:45 and 10 by 4:15. The last 45 minutes are mine, to run the manual test rows and read the code. If we fall behind, simplify visual polish, the highlighter, the monitoring badge and the single-tab lock, in that order. Never cut a use case, the tests or the required docs.
+
+**Summary:** Checked `node -v` (`v26.7.0`) and workspace directory contents. Reported two pre-flight blockers before writing any code: missing attached assignment document and uppercase workspace folder name (`New_jaisa`).
+
+---
+
+## Prompt 2
+
+> https://docs.google.com/document/d/1tC_F9ccAv60MsMc2z_HRqFLm3dxl0Hqg5ThkrQCwbjo/edit?pli=1&tab=t.0
+
+**Summary:** Fetched the Google Doc assignment text via its plain-text export endpoint, compared it against the brief (confirmed no hard conflicts), and replied with the proposed folder structure, SQLite schema, API shapes, test list, and open questions for approval.
+
+---
+
+## Prompt 3
+
+> lower case done
+
+**Summary:** Verified that the directory on disk was renamed to `new_jaisa` and asked for final confirmation of the plan before starting Checkpoint 1.
+
+---
+
+## Prompt 4
+
+> if it is following the given assignment pdf continue
+
+**Summary:** Executed **Checkpoint 1**:
+- Scaffolded the Next.js 16.5.1 App Router JavaScript project (`create-next-app`) with `--no-cache-components` and `--agents-md`.
+- Installed `better-sqlite3`, `vitest`, `@vitest/coverage-v8`, and `@playwright/test`.
+- Verified `better-sqlite3` loads cleanly on Node v26.7.0 and reviewed bundled Next.js 16 docs (`proxy.md`, `route.md`, `serverExternalPackages.md`).
+- Removed default Google Fonts (`Geist`, `Geist_Mono`), demo SVGs in `public/`, and template page styling; replaced `app/layout.js`, `app/page.js`, and `app/globals.css` with clean system-font scaffolding.
+- Updated `.gitignore` (`!.env.example`, `/data/`, `*.db*`, `/test-results/`, `/playwright-report/`), `eslint.config.mjs` (ignore `coverage/**` and Playwright output), `vitest.config.mjs` (`@` alias, `tests/unit` & `tests/integration` only), `package.json` (`engines` and npm scripts), and `.env.example`.
