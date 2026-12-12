@@ -232,3 +232,15 @@ This log records every user prompt verbatim alongside a factual summary of actio
 - Resolved an ESLint `react-hooks/purity` error in `app/reviewer/page.js` by relying on `listReviewerSessions()`'s default timestamp parameter instead of calling `Date.now()` inside the component render body.
 - Added integration tests in `tests/integration/proxy-auth.test.js` covering `proxy.js` auth enforcement and `listReviewerSessions` status/score/flag aggregation.
 - Ran `npm run lint` (0 errors), `npm run test:coverage` (9 files, 31 tests passed; `proxy.js` 100% covered), and `npm run build` (`/reviewer` marked `ƒ (Dynamic)` and `ƒ Proxy (Middleware)` active).
+
+---
+
+## Prompt 11
+
+> continue
+
+**Summary:** Executed **Checkpoint 8** (Session audit view):
+- Built `components/HighlightedCode.jsx` (+ CSS module) rendering line-numbered JavaScript code using React elements from `tokenizeJavaScriptLines` without `dangerouslySetInnerHTML`.
+- Built `components/SnapshotThumbnail.jsx` (client `<img>` error fallback to `"Snapshot unavailable"`), `components/ScoreForm.jsx` (client `0–100` validation and `PATCH /api/reviewer/sessions/[id]/score` submission), and `components/SessionAuditView.jsx` (+ CSS module) displaying summary flags, score form, and side-by-side code and chronological timeline (`+mm:ss` offsets, paste/drop lengths, snapshot thumbnails, highlighted flagged rows, `"Missing events"`, `"Unreadable event"`, `"No telemetry recorded"`, and `"No return recorded"`).
+- Added `app/reviewer/sessions/[id]/page.js` (`dynamic = "force-dynamic"`, awaiting `params` and triggering `notFound()` on unknown/malformed IDs) and `app/reviewer/sessions/[id]/not-found.js`.
+- Ran `npm run lint` (0 errors), `npm run test:coverage` (9 files, 31 tests passed), and `npm run build` (`/reviewer/sessions/[id]` marked `ƒ (Dynamic)`).

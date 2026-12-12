@@ -1,0 +1,215 @@
+import Link from "next/link";
+import HighlightedCode from "./HighlightedCode.jsx";
+import ScoreForm from "./ScoreForm.jsx";
+import SnapshotThumbnail from "./SnapshotThumbnail.jsx";
+import styles from "./SessionAuditView.module.css";
+
+function getStatusClass(status) {
+  if (status === "Submitted") {
+    return styles.statusSubmitted;
+  }
+  if (status === "Expired") {
+    return styles.statusExpired;
+  }
+  return styles.statusInProgress;
+}
+
+function renderTimelineRow(item) {
+  if (item.kind === "missing") {
+    return (
+      <li
+        key={item.id}
+        className={`${styles.timelineItem} ${styles.timelineFallback}`}
+      >
+        <div className={styles.timelineTop}>
+          <span className={styles.offset}>Gap</span>
+          <span>
+            seq #{item.fromSeq}
+            {item.toSeq > item.fromSeq ? `–#${item.toSeq}` : ""}
+          </span>
+        </div>
+        <div className={styles.eventTitle}>Missing events</div>
+        <div className={styles.eventDetail}>
+          {item.count} expected telemetry event{item.count === 1 ? "" : "s"} not
+          recorded between sequence numbers.
+        </div>
+      </li>
+    );
+  }
+
+  if (item.kind === "unreadable") {
+    return (
+      <li
+        key={item.id}
+        className={`${styles.timelineItem} ${styles.timelineFallback}`}
+      >
+        <div className={styles.timelineTop}>
+          <span className={styles.offset}>
+            {item.offset ?? "Unknown time"}
+          </span>
+          <span>{item.seq !== null ? `seq #${item.seq}` : "No seq"}</span>
+        </div>
+        <div className={styles.eventTitle}>Unreadable event</div>
+        <div className={styles.eventDetail}>
+          Corrupt or unrecognized telemetry entry ({item.rawType}).
+        </div>
+      </li>
+    );
+  }
+
+  const rowClass = `${styles.timelineItem} ${
+    item.flagged ? styles.timelineFlagged : ""
+  }`;
+
+  return (
+    <li key={item.id} className={rowClass}>
+      <div className={styles.timelineTop}>
+        <span className={styles.offset}>{item.offset ?? "+00:00"}</span>
+        <span>seq #{item.seq}</span>
+      </div>
+
+      {item.type === "integrity_blur" && (
+        <>
+          <div className={styles.eventTitle}>
+            Focus Lost (integrity_blur)
+          </div>
+          <div className={styles.eventDetail}>Source: {item.source}</div>
+          {item.noReturnRecorded && (
+            <span className={styles.noReturnTag}>No return recorded</span>
+          )}
+        </>
+      )}
+
+      {item.type === "integrity_focus" && (
+        <>
+          <div className={styles.eventTitle}>
+            Focus Regained (integrity_focus)
+          </div>
+          <div className={styles.eventDetail}>Source: {item.source}</div>
+        </>
+      )}
+
+      {item.type === "clipboard_paste" && (
+        <>
+          <div className={styles.eventTitle}>
+            {item.source === "drop" ? "Text Dropped" : "Clipboard Paste"} (
+            {item.length} characters)
+          </div>
+          <div className={styles.eventDetail}>
+            {item.flagged
+              ? "Flagged: exceeds 100-character threshold"
+              : "Within threshold"}
+          </div>
+        </>
+      )}
+
+      {item.type === "snapshot" && (
+        <>
+          <div className={styles.eventTitle}>Simulated Monitoring Snapshot</div>
+          <SnapshotThumbnail
+            src={item.dataUrl}
+            alt={`Simulated snapshot at ${item.offset ?? "+00:00"}`}
+            className={styles.thumb}
+            fallbackClassName={styles.thumbFallback}
+          />
+        </>
+      )}
+    </li>
+  );
+}
+
+export default function SessionAuditView({ data }) {
+  const { session, summary, timeline } = data;
+
+  return (
+    <div className={styles.page}>
+      <header className={styles.header}>
+        <div className={styles.headerInner}>
+          <div>
+            <Link href="/reviewer" className={styles.backLink}>
+              ← Back to TestX Roster
+            </Link>
+            <h1 className={styles.title}>{session.name}</h1>
+            <p className={styles.meta}>
+              {session.email} • Started{" "}
+              {new Date(session.startedAt).toLocaleString()}
+              {session.submittedAt
+                ? ` • Submitted ${new Date(session.submittedAt).toLocaleString()}`
+                : ""}
+            </p>
+          </div>
+
+          <div className={styles.statusRow}>
+            <span className={`${styles.badge} ${getStatusClass(session.status)}`}>
+              {session.status}
+            </span>
+            {session.late && (
+              <span className={styles.lateBadge}>Late Submission</span>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <main className={styles.main}>
+        <section className={styles.summaryGrid} aria-label="Audit summary and scoring">
+          <div className={styles.card}>
+            <h2 className={styles.cardTitle}>Integrity Summary & Flags</h2>
+            <div className={styles.metricsRow}>
+              <div>
+                <span className={styles.metricLabel}>Tab Switches</span>
+                <span className={styles.metricValue}>{summary.blurCount}</span>
+              </div>
+              <div>
+                <span className={styles.metricLabel}>Large Pastes / Drops</span>
+                <span className={styles.metricValue}>
+                  {summary.largePasteCount}
+                </span>
+              </div>
+              <div>
+                <span className={styles.metricLabel}>Flagged Events</span>
+                <span className={styles.metricValue}>
+                  {summary.flaggedEventCount}
+                </span>
+              </div>
+            </div>
+
+            {summary.flags.length === 0 ? (
+              <p className={styles.noFlags}>No summary flags triggered.</p>
+            ) : (
+              <ul className={styles.flagList} aria-label="Summary flags">
+                {summary.flags.map((flag) => (
+                  <li key={flag.code} className={styles.flagChip}>
+                    {flag.label} ({flag.detail})
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className={styles.card}>
+            <h2 className={styles.cardTitle}>Reviewer Evaluation</h2>
+            <ScoreForm sessionId={session.id} initialScore={session.score} />
+          </div>
+        </section>
+
+        <section className={styles.splitLayout} aria-label="Code and telemetry timeline">
+          <div className={styles.card}>
+            <h2 className={styles.cardTitle}>Submitted Code</h2>
+            <HighlightedCode code={session.code} />
+          </div>
+
+          <div className={styles.card}>
+            <h2 className={styles.cardTitle}>Chronological Telemetry Timeline</h2>
+            {timeline.length === 0 ? (
+              <p className={styles.emptyTimeline}>No telemetry recorded</p>
+            ) : (
+              <ul className={styles.timelineList}>
+                {timeline.map((item) => renderTimelineRow(item))}
+              </ul>
+            )}
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}
