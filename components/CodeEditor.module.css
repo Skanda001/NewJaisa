@@ -1,0 +1,76 @@
+.wrapper {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.5rem 0.85rem;
+  background: var(--surface-muted);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.editorArea {
+  display: flex;
+  position: relative;
+  height: 420px;
+  background: #ffffff;
+}
+
+.gutter {
+  width: 3.2rem;
+  padding: 0.75rem 0.5rem;
+  background: var(--surface-muted);
+  border-right: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+  text-align: right;
+  user-select: none;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.lineNum {
+  height: 1.3125rem;
+}
+
+.textarea {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  padding: 0.75rem 1rem;
+  border: none;
+  resize: none;
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--text);
+  background: transparent;
+  tab-size: 2;
+  white-space: pre;
+  overflow: auto;
+}
+
+.textarea:focus {
+  outline: none;
+}
+
+.editorArea:focus-within {
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+
+.textarea:disabled {
+  background: #f8fafc;
+  color: var(--text-muted);
+  cursor: not-allowed;
+}

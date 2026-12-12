@@ -180,3 +180,16 @@ This log records every user prompt verbatim alongside a factual summary of actio
 - Added `/*turbopackIgnore: true*/` in `lib/db/index.js` after `next build` reported a whole-project dynamic filesystem tracing warning.
 - Added `tests/integration/api-routes.test.js` covering start, restore, batch/tampered events, 413 payload limit, grace/late submit, double submit 409, reviewer auth, corrupt stored telemetry, malformed IDs, and score updates.
 - Ran `npm run test:coverage` (5 files, 16 tests passed; 90.19% statement coverage), `npm run lint` (0 errors), and `npm run build` (0 warnings; all API routes marked Dynamic `ƒ`).
+
+---
+
+## Prompt 7
+
+> continue
+
+**Summary:** Executed **Checkpoint 4** (Onboarding, editor, and timer):
+- Built React-free client modules in `lib/client/`: `storage.js` (per-session localStorage management), `clock.js` (`serverNow + performance.now()` clock math, rounded-up `mm:ss` formatting, one-off `setTimeout` deadline scheduling), `api.js` (fetch client with timeout, `keepalive`, and `ApiError`), and `lock.js` (Web Locks API in queued mode with StrictMode cleanup release and multi-tab blocked callback).
+- Built UI components and pages: `components/OnboardingForm.jsx` (+ CSS module) on `app/page.js`, and `components/CodeEditor.jsx` + `components/AssessmentWorkspace.jsx` (+ CSS modules) on `app/assessment/page.js`.
+- Refactored `OnboardingForm.jsx` to use `useSyncExternalStore` after ESLint `react-hooks/set-state-in-effect` flagged synchronous state initialization in `useEffect`.
+- Added unit tests in `tests/unit/client-core.test.js` covering clock math, deadline timer, storage cleanup, Web Lock StrictMode re-acquisition & second-tab blocking, and `ApiError` handling.
+- Ran `npm run lint` (0 errors), `npm run test:coverage` (6 files, 21 tests passed), `npm run build` (0 warnings), and verified the live `npm run dev` flow in the browser (`/` → start → `/assessment` with editor, Tab indentation, timer, and no false multi-tab lock).
