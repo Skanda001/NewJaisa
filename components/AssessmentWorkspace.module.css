@@ -150,6 +150,68 @@
   transition: background-color 0.15s ease;
 }
 
+.fullscreenBtn {
+  padding: 0.45rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-muted);
+  color: var(--text);
+  font-weight: 600;
+  font-size: 0.8rem;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.fullscreenBtn:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.fullscreenBtnActive {
+  border-color: var(--success-border);
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.fullscreenBtn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.fullscreenBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+  padding: 0.72rem 1rem;
+  border-radius: 10px;
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-border);
+  color: var(--text);
+  font-size: 0.86rem;
+}
+
+.fullscreenBannerAlert {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+}
+
+.fullscreenActionBtn {
+  padding: 0.42rem 0.9rem;
+  border: none;
+  border-radius: 7px;
+  background: var(--primary);
+  color: #ffffff;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.fullscreenActionBtn:hover {
+  background: var(--primary-hover);
+}
+
 .submitBtn:hover:not(:disabled) {
   background: var(--primary-hover);
 }
@@ -177,6 +239,115 @@
   border: 1px solid var(--danger-border);
   color: var(--danger);
   font-size: 0.9rem;
+}
+
+.micAlertPopup {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+  padding: 0.85rem 1rem;
+  border-radius: 10px;
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger);
+  font-size: 0.9rem;
+}
+
+.micAlertBody {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.micAlertTitle {
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.micAlertDetail {
+  font-size: 0.85rem;
+  color: var(--text);
+}
+
+.micAlertActions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-shrink: 0;
+}
+
+.popupStack {
+  position: fixed;
+  left: 1.25rem;
+  bottom: 1.25rem;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  width: min(370px, calc(100vw - 2rem));
+  pointer-events: none;
+}
+
+.violationToast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.8rem 0.95rem;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--warning-border);
+  box-shadow: 0 12px 30px rgba(2, 6, 23, 0.28);
+  color: var(--text);
+}
+
+.violationToastDanger {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+}
+
+.violationToastContent {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.violationToastTitle {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--warning);
+}
+
+.violationToastDanger .violationToastTitle {
+  color: var(--danger);
+}
+
+.violationToastDetail {
+  font-size: 0.8rem;
+  line-height: 1.38;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.popupDismissBtn {
+  flex-shrink: 0;
+  padding: 0.22rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.popupDismissBtn:hover {
+  color: var(--text);
+  background: var(--surface-hover);
 }
 
 .workspaceSplit {

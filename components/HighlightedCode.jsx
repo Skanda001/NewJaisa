@@ -1,4 +1,4 @@
-import { tokenizeJavaScriptLines } from "@/lib/services/highlighter.js";
+import { tokenizeCodeLines } from "@/lib/services/highlighter.js";
 import styles from "./HighlightedCode.module.css";
 
 function getTokenClass(type) {
@@ -22,7 +22,7 @@ function getTokenClass(type) {
   }
 }
 
-export default function HighlightedCode({ code }) {
+export default function HighlightedCode({ code, language = "javascript" }) {
   const source = typeof code === "string" ? code : "";
   if (!source) {
     return (
@@ -30,7 +30,7 @@ export default function HighlightedCode({ code }) {
     );
   }
 
-  const lines = tokenizeJavaScriptLines(source);
+  const lines = tokenizeCodeLines(source, language);
 
   return (
     <div className={styles.codeFrame} role="region" aria-label="Submitted code">

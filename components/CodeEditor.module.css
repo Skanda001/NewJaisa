@@ -11,11 +11,29 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
   padding: 0.55rem 0.95rem;
   background: var(--surface-muted);
   border-bottom: 1px solid var(--border);
   font-size: 0.8rem;
   color: var(--text-muted);
+}
+
+.toolbarLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.langSelect {
+  padding: 0.28rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.8rem;
+  font-weight: 600;
 }
 
 .editorArea {

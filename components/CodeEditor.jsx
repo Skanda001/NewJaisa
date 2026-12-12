@@ -1,12 +1,15 @@
 "use client";
 
 import { useLayoutEffect, useRef } from "react";
-import { MAX_CODE_LENGTH } from "@/lib/services/constants.js";
+import { getLanguageLabel } from "@/lib/services/languages.js";
+import { MAX_CODE_LENGTH, SUPPORTED_LANGUAGES } from "@/lib/services/constants.js";
 import styles from "./CodeEditor.module.css";
 
 export default function CodeEditor({
   value,
   onChange,
+  language = "javascript",
+  onLanguageChange,
   disabled = false,
   onPaste,
   onCopy,
@@ -63,7 +66,25 @@ export default function CodeEditor({
   return (
     <div className={styles.wrapper}>
       <div className={styles.toolbar}>
-        <label htmlFor="code-editor">JavaScript Solution</label>
+        <div className={styles.toolbarLeft}>
+          <label htmlFor="code-editor">{getLanguageLabel(language)} Solution</label>
+          {typeof onLanguageChange === "function" && (
+            <select
+              id="language-select"
+              aria-label="Coding Language"
+              className={styles.langSelect}
+              value={language}
+              disabled={disabled}
+              onChange={(e) => onLanguageChange(e.target.value)}
+            >
+              {SUPPORTED_LANGUAGES.map((langId) => (
+                <option key={langId} value={langId}>
+                  {getLanguageLabel(langId)}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
         <span>
           {value.length.toLocaleString()} / {MAX_CODE_LENGTH.toLocaleString()}{" "}
           characters

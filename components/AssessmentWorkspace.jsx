@@ -5,12 +5,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import CodeEditor from "@/components/CodeEditor.jsx";
 import ThemeToggle from "@/components/ThemeToggle.jsx";
-import { ApiError, fetchSessionMe } from "@/lib/client/api.js";
+import { ApiError, fetchSessionMe, runServerTests } from "@/lib/client/api.js";
 import { startMicrophoneMonitor } from "@/lib/client/audioMonitor.js";
 import {
   captureProofSnapshot,
   inspectCameraFrame,
   requestCameraAndMicStream,
+  requestMicrophoneOnlyStream,
   stopMediaStream,
 } from "@/lib/client/cameraMonitor.js";
 import { createExternalDeviceMonitor } from "@/lib/client/deviceMonitor.js";
@@ -37,15 +38,24 @@ import {
   clearLastCompleted,
   clearSessionStorage,
   getActiveSession,
+  getDraftByLanguage,
   getDraftCode,
+  getDraftLanguage,
   getLastCompleted,
   getPendingSubmission,
   setActiveSession,
+  setDraftByLanguage,
   setDraftCode,
+  setDraftLanguage,
   setLastCompleted,
 } from "@/lib/client/storage.js";
 import { createSubmitManager } from "@/lib/client/submission.js";
 import { LARGE_PASTE_THRESHOLD, STARTER_CODE } from "@/lib/services/constants.js";
+import {
+  getLanguageLabel,
+  getStarterCodeForLanguage,
+  normalizeLanguage,
+} from "@/lib/services/languages.js";
 import { formatTestValue, getQuestionById } from "@/lib/services/questions.js";
 import styles from "./AssessmentWorkspace.module.css";
 
@@ -57,6 +67,7 @@ export default function AssessmentWorkspace() {
   const router = useRouter();
   const [phase, setPhase] = useState("loading"); // loading | blocked | active | submitted
   const [session, setSession] = useState(null);
+  const [language, setLanguage] = useState("javascript");
   const [code, setCode] = useState(STARTER_CODE);
   const [countdown, setCountdown] = useState("15:00");
   const [remainingMs, setRemainingMs] = useState(900_000);
@@ -65,6 +76,10 @@ export default function AssessmentWorkspace() {
   const [submitAlert, setSubmitAlert] = useState("");
   const [micStatus, setMicStatus] = useState("starting"); // starting | active | unavailable
   const [micLevel, setMicLevel] = useState(0);
+  const [micDisabledAlert, setMicDisabledAlert] = useState(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fullscreenAlert, setFullscreenAlert] = useState(false);
+  const [violationPopups, setViolationPopups] = useState([]);
   const [receipt, setReceipt] = useState(null);
   const [leftTab, setLeftTab] = useState("description"); // description | tests
   const [selectedCaseIndex, setSelectedCaseIndex] = useState(0);
@@ -73,10 +88,13 @@ export default function AssessmentWorkspace() {
 
   const clockRef = useRef(null);
   const codeRef = useRef(code);
+  const languageRef = useRef(language);
   const testSummaryRef = useRef(null);
   const hiddenVideoRef = useRef(null);
   const streamRef = useRef(null);
+  const audioRetryStreamRef = useRef(null);
   const audioMonitorRef = useRef(null);
+  const audioTrackCheckTimerRef = useRef(null);
   const deviceMonitorRef = useRef(null);
   const visionScannerRef = useRef(null);
   const deadlineCancelRef = useRef(null);
@@ -88,6 +106,10 @@ export default function AssessmentWorkspace() {
   const cameraCheckTimerRef = useRef(null);
   const lastCameraIssueAtRef = useRef(0);
   const lastFaceIssueAtRef = useRef(0);
+  const lastMicIssueAtRef = useRef(0);
+  const wasFullscreenRef = useRef(false);
+  const popupIdRef = useRef(0);
+  const popupTimersRef = useRef(new Map());
   const consecutiveAnomalyRef = useRef({ kind: null, subtype: null, count: 0 });
   const faceAnomalyRef = useRef({ subtype: null, count: 0 });
   const cameraBaselineRef = useRef(null);
@@ -96,16 +118,58 @@ export default function AssessmentWorkspace() {
     codeRef.current = code;
   }, [code]);
 
+  useEffect(() => {
+    languageRef.current = language;
+  }, [language]);
+
+  const dismissViolationPopup = useCallback((id) => {
+    const timer = popupTimersRef.current.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      popupTimersRef.current.delete(id);
+    }
+    setViolationPopups((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const pushViolationPopup = useCallback(
+    (title, detail, severity = "warning") => {
+      if (trackerRef.current?.getState().stopped) {
+        return;
+      }
+      popupIdRef.current += 1;
+      const id = popupIdRef.current;
+      const entry = {
+        id,
+        title: String(title || "Integrity Violation Detected"),
+        detail: String(detail || "This activity has been logged for review."),
+        severity: severity === "danger" ? "danger" : "warning",
+      };
+      setViolationPopups((prev) => [entry, ...prev].slice(0, 3));
+      const timer = setTimeout(() => {
+        popupTimersRef.current.delete(id);
+        setViolationPopups((prev) => prev.filter((item) => item.id !== id));
+      }, 6500);
+      popupTimersRef.current.set(id, timer);
+    },
+    []
+  );
+
   const stopTelemetryAndTimers = useCallback(() => {
     trackerRef.current?.stop();
     audioMonitorRef.current?.stop();
     audioMonitorRef.current = null;
+    if (audioTrackCheckTimerRef.current) {
+      clearInterval(audioTrackCheckTimerRef.current);
+      audioTrackCheckTimerRef.current = null;
+    }
     deviceMonitorRef.current?.stop();
     deviceMonitorRef.current = null;
     visionScannerRef.current?.dispose();
     visionScannerRef.current = null;
     stopMediaStream(streamRef.current);
     streamRef.current = null;
+    stopMediaStream(audioRetryStreamRef.current);
+    audioRetryStreamRef.current = null;
     if (hiddenVideoRef.current) {
       hiddenVideoRef.current.srcObject = null;
     }
@@ -122,6 +186,10 @@ export default function AssessmentWorkspace() {
       clearInterval(displayTimerRef.current);
       displayTimerRef.current = null;
     }
+    for (const timer of popupTimersRef.current.values()) {
+      clearTimeout(timer);
+    }
+    popupTimersRef.current.clear();
     deadlineCancelRef.current?.();
     deadlineCancelRef.current = null;
   }, []);
@@ -130,6 +198,9 @@ export default function AssessmentWorkspace() {
     (sessionId, result) => {
       stopTelemetryAndTimers();
       clearSessionStorage(sessionId);
+      if (typeof document !== "undefined" && document.fullscreenElement) {
+        document.exitFullscreen?.().catch(() => {});
+      }
       const completed = {
         submittedAt: result?.submittedAt ?? Date.now(),
         late: Boolean(result?.late),
@@ -141,6 +212,53 @@ export default function AssessmentWorkspace() {
     },
     [stopTelemetryAndTimers]
   );
+
+  const handleToggleFullscreen = useCallback(async () => {
+    if (typeof document === "undefined") {
+      return;
+    }
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen?.();
+      } else {
+        await document.documentElement?.requestFullscreen?.();
+      }
+    } catch {
+      // Ignore fullscreen gesture or platform rejections.
+    }
+  }, []);
+
+  const handleRetryMicrophone = useCallback(async () => {
+    const audioRes = await requestMicrophoneOnlyStream();
+    if (!audioRes.ok) {
+      setMicDisabledAlert({
+        title: "Microphone Still Blocked or Unavailable",
+        detail:
+          audioRes.message ||
+          "Allow Microphone permission in browser site settings and click Retry Microphone.",
+      });
+      return;
+    }
+    audioMonitorRef.current?.stop();
+    stopMediaStream(audioRetryStreamRef.current);
+    audioRetryStreamRef.current = audioRes.stream;
+    setMicStatus("active");
+    setMicDisabledAlert(null);
+    audioMonitorRef.current = startMicrophoneMonitor(audioRes.stream, {
+      getTimestamp: () => getServerNow(clockRef.current),
+      onLevel: ({ level }) => {
+        setMicLevel(level);
+      },
+      onNoiseDetected: (payload) => {
+        if (!trackerRef.current?.getState().stopped) {
+          const ts = getServerNow(clockRef.current);
+          const detail = `Background noise (${payload.level}%, peak ${payload.peakDb} dBFS)`;
+          queueRef.current?.enqueue("background_noise", payload, ts);
+          pushViolationPopup("Background Noise Detected", detail, "warning");
+        }
+      },
+    });
+  }, [pushViolationPopup]);
 
   // Guard browser back/bfcache navigation after submission.
   useEffect(() => {
@@ -226,7 +344,16 @@ export default function AssessmentWorkspace() {
         resolvedSession.questionData ?? getQuestionById(resolvedSession.questionId);
       const pending = getPendingSubmission(resolvedSession.sessionId);
       if (pending) {
-        const finalCode = pending.code ?? activeQ.starterCode ?? STARTER_CODE;
+        const finalLang = normalizeLanguage(
+          pending.language ?? getDraftLanguage(resolvedSession.sessionId)
+        );
+        const finalCode =
+          typeof pending.code === "string"
+            ? pending.code
+            : getDraftCode(resolvedSession.sessionId) ??
+              getStarterCodeForLanguage(activeQ, finalLang);
+        setLanguage(finalLang);
+        languageRef.current = finalLang;
         setCode(finalCode);
         codeRef.current = finalCode;
         setLocked(true);
@@ -240,9 +367,21 @@ export default function AssessmentWorkspace() {
           );
         }
       } else {
-        const savedDraft = getDraftCode(resolvedSession.sessionId);
+        const savedLang = normalizeLanguage(
+          getDraftLanguage(resolvedSession.sessionId)
+        );
+        const savedDraft =
+          getDraftByLanguage(resolvedSession.sessionId, savedLang) ??
+          (savedLang === "javascript"
+            ? getDraftCode(resolvedSession.sessionId)
+            : null);
         const initialCode =
-          savedDraft ?? resolvedSession.starterCode ?? activeQ.starterCode ?? STARTER_CODE;
+          savedDraft ??
+          (savedLang === "javascript"
+            ? resolvedSession.starterCode ?? activeQ.starterCode ?? STARTER_CODE
+            : getStarterCodeForLanguage(activeQ, savedLang));
+        setLanguage(savedLang);
+        languageRef.current = savedLang;
         setCode(initialCode);
         codeRef.current = initialCode;
       }
@@ -364,7 +503,11 @@ export default function AssessmentWorkspace() {
         clock: clockRef.current,
         onExpire: () => {
           updateDisplay();
-          submitManager.initiate(codeRef.current, testSummaryRef.current);
+          submitManager.initiate(
+            codeRef.current,
+            testSummaryRef.current,
+            languageRef.current
+          );
         },
       });
     }
@@ -399,6 +542,11 @@ export default function AssessmentWorkspace() {
       emitEvent: (type, payload, ts) => {
         queue.enqueue(type, payload, ts);
         if (type === "integrity_blur") {
+          pushViolationPopup(
+            "Tab / Window Switch Detected",
+            `Leaving the assessment window (${payload?.source ?? "blur"}) has been logged.`,
+            "warning"
+          );
           recordViolationProof(
             "tab_switch",
             `Left assessment (${payload?.source ?? "blur"})`,
@@ -417,6 +565,38 @@ export default function AssessmentWorkspace() {
     tracker.restoreOnLoad();
 
     let cleanVideoEnded = null;
+    let cleanAudioListeners = null;
+
+    function reportMicDisabled(reason, detail, captureProof = true) {
+      if (cancelled || tracker.getState().stopped) {
+        return;
+      }
+      setMicStatus("unavailable");
+      setMicLevel(0);
+      setMicDisabledAlert({
+        title: "Microphone Disabled or Muted",
+        detail,
+      });
+      pushViolationPopup("Microphone Disabled / Muted", detail, "danger");
+
+      const nowMs = Date.now();
+      if (nowMs - lastMicIssueAtRef.current < CAMERA_ISSUE_COOLDOWN_MS) {
+        return;
+      }
+      lastMicIssueAtRef.current = nowMs;
+      const ts = getServerNow(clockRef.current);
+      queue.enqueue(
+        "mic_disabled",
+        {
+          reason,
+          detail,
+        },
+        ts
+      );
+      if (captureProof) {
+        recordViolationProof("mic_disabled", detail, ts);
+      }
+    }
 
     async function startSilentProctoring() {
       const mediaRes = await requestCameraAndMicStream();
@@ -425,11 +605,11 @@ export default function AssessmentWorkspace() {
         return;
       }
       if (!mediaRes.ok) {
-        setMicStatus("unavailable");
-        recordViolationProof(
-          "camera_unavailable",
-          mediaRes.message || "Camera access unavailable or revoked"
-        );
+        const micDetail =
+          mediaRes.message ||
+          "Camera and microphone access unavailable or denied during assessment.";
+        reportMicDisabled("permission_denied", micDetail, false);
+        recordViolationProof("camera_unavailable", micDetail);
         return;
       }
 
@@ -449,10 +629,9 @@ export default function AssessmentWorkspace() {
             Date.now() - lastCameraIssueAtRef.current >= CAMERA_ISSUE_COOLDOWN_MS
           ) {
             lastCameraIssueAtRef.current = Date.now();
-            recordViolationProof(
-              "camera_unavailable",
-              "Camera video track ended during assessment"
-            );
+            const detail = "Camera video track ended during assessment";
+            pushViolationPopup("Camera Unavailable", detail, "danger");
+            recordViolationProof("camera_unavailable", detail);
           }
         };
         videoTrack.addEventListener("ended", onTrackEnded);
@@ -552,8 +731,20 @@ export default function AssessmentWorkspace() {
                   },
                   ts
                 );
+                pushViolationPopup(
+                  phoneOrCamera.label || "External Device Detected",
+                  phoneOrCamera.detail ||
+                    "Mobile phone or external device detected on camera.",
+                  "danger"
+                );
                 recordViolationProof("mobile_phone", phoneOrCamera.detail, ts);
               } else {
+                pushViolationPopup(
+                  "Camera Blocked or Obstructed",
+                  phoneOrCamera.detail ||
+                    "Camera lens appears blocked or dark.",
+                  "danger"
+                );
                 recordViolationProof(
                   "camera_blocked",
                   phoneOrCamera.detail,
@@ -593,6 +784,11 @@ export default function AssessmentWorkspace() {
                 },
                 ts
               );
+              pushViolationPopup(
+                ff.label || "Face Monitoring Violation",
+                ff.detail || "Face presence check triggered an alert.",
+                "danger"
+              );
               recordViolationProof(ff.subtype, ff.detail, ts);
             }
           }
@@ -601,8 +797,11 @@ export default function AssessmentWorkspace() {
         }
       }, CAMERA_CHECK_INTERVAL_MS);
 
-      if (mediaRes.stream.getAudioTracks().length > 0) {
+      const audioTracks = mediaRes.stream.getAudioTracks();
+      if (audioTracks.length > 0) {
+        const [audioTrack] = audioTracks;
         setMicStatus("active");
+        setMicDisabledAlert(null);
         audioMonitorRef.current = startMicrophoneMonitor(mediaRes.stream, {
           getTimestamp: () => getServerNow(clockRef.current),
           onLevel: ({ level }) => {
@@ -613,17 +812,139 @@ export default function AssessmentWorkspace() {
           onNoiseDetected: (payload) => {
             if (!tracker.getState().stopped) {
               const ts = getServerNow(clockRef.current);
+              const detail = `Background noise (${payload.level}%, peak ${payload.peakDb} dBFS)`;
               queue.enqueue("background_noise", payload, ts);
-              recordViolationProof(
-                "background_noise",
-                `Background noise (${payload.level}%, peak ${payload.peakDb} dBFS)`,
-                ts
-              );
+              pushViolationPopup("Background Noise Detected", detail, "warning");
+              recordViolationProof("background_noise", detail, ts);
             }
           },
         });
+
+        const micMonitorStartedAt = Date.now();
+        const MIC_STARTUP_WARMUP_MS = 4_000;
+        const SUSTAINED_MUTE_POLLS_REQUIRED = 3;
+        let consecutiveMutedPolls = 0;
+        let pendingMuteTimer = null;
+
+        const clearPendingMuteTimer = () => {
+          if (pendingMuteTimer) {
+            clearTimeout(pendingMuteTimer);
+            pendingMuteTimer = null;
+          }
+        };
+
+        const handleAudioEnded = () => {
+          clearPendingMuteTimer();
+          reportMicDisabled(
+            "track_ended",
+            "Microphone stream stopped or was disconnected during the assessment.",
+            true
+          );
+        };
+        const handleAudioMute = () => {
+          // Software disable (`enabled === false`) is immediate; hardware `mute` waits past warm-up.
+          if (audioTrack.enabled === false) {
+            clearPendingMuteTimer();
+            reportMicDisabled(
+              "track_disabled",
+              "Microphone was disabled or muted during the assessment.",
+              true
+            );
+            return;
+          }
+          clearPendingMuteTimer();
+          pendingMuteTimer = setTimeout(() => {
+            pendingMuteTimer = null;
+            if (
+              !cancelled &&
+              !tracker.getState().stopped &&
+              audioTrack.readyState === "live" &&
+              (audioTrack.enabled === false || audioTrack.muted === true)
+            ) {
+              reportMicDisabled(
+                "track_muted",
+                "Microphone was muted or blocked during the assessment.",
+                true
+              );
+            }
+          }, MIC_STARTUP_WARMUP_MS);
+        };
+        const handleAudioUnmute = () => {
+          clearPendingMuteTimer();
+          consecutiveMutedPolls = 0;
+          if (
+            !cancelled &&
+            !tracker.getState().stopped &&
+            audioTrack.enabled !== false &&
+            audioTrack.readyState === "live"
+          ) {
+            setMicStatus("active");
+            setMicDisabledAlert(null);
+          }
+        };
+
+        if (typeof audioTrack.addEventListener === "function") {
+          audioTrack.addEventListener("ended", handleAudioEnded);
+          audioTrack.addEventListener("mute", handleAudioMute);
+          audioTrack.addEventListener("unmute", handleAudioUnmute);
+          cleanAudioListeners = () => {
+            clearPendingMuteTimer();
+            audioTrack.removeEventListener("ended", handleAudioEnded);
+            audioTrack.removeEventListener("mute", handleAudioMute);
+            audioTrack.removeEventListener("unmute", handleAudioUnmute);
+          };
+        }
+
+        audioTrackCheckTimerRef.current = setInterval(() => {
+          if (cancelled || tracker.getState().stopped) {
+            return;
+          }
+          if (audioTrack.readyState !== "live") {
+            clearPendingMuteTimer();
+            reportMicDisabled(
+              "track_ended",
+              "Microphone input is no longer live.",
+              true
+            );
+          } else if (audioTrack.enabled === false) {
+            clearPendingMuteTimer();
+            reportMicDisabled(
+              "track_disabled",
+              "Microphone is disabled or muted. Re-enable your microphone immediately.",
+              true
+            );
+          } else if (audioTrack.muted === true) {
+            if (Date.now() - micMonitorStartedAt < MIC_STARTUP_WARMUP_MS) {
+              return;
+            }
+            consecutiveMutedPolls += 1;
+            if (consecutiveMutedPolls >= SUSTAINED_MUTE_POLLS_REQUIRED) {
+              reportMicDisabled(
+                "track_muted",
+                "Microphone hardware appears muted. Unmute your microphone to continue.",
+                true
+              );
+            }
+          } else {
+            clearPendingMuteTimer();
+            consecutiveMutedPolls = 0;
+            setMicDisabledAlert((prev) => {
+              if (prev) {
+                setMicStatus("active");
+                return null;
+              }
+              return prev;
+            });
+          }
+        }, 1500);
       } else {
-        setMicStatus("unavailable");
+        reportMicDisabled(
+          mediaRes.micBlocked ? "mic_permission_denied" : "no_audio_track",
+          mediaRes.micBlocked
+            ? "Microphone permission was denied or blocked in browser settings."
+            : "No active microphone track detected at assessment start.",
+          false
+        );
       }
 
       const deviceMonitor = createExternalDeviceMonitor({
@@ -631,6 +952,13 @@ export default function AssessmentWorkspace() {
           if (!cancelled && !tracker.getState().stopped) {
             const ts = getServerNow(clockRef.current);
             queue.enqueue("external_device", payload, ts);
+            pushViolationPopup(
+              payload?.subtype === "mobile_phone_device"
+                ? "Mobile Phone Device Detected"
+                : "External Device / Display Detected",
+              payload.detail || payload.label,
+              "danger"
+            );
             recordViolationProof(
               payload?.subtype === "mobile_phone_device"
                 ? "mobile_phone"
@@ -693,15 +1021,64 @@ export default function AssessmentWorkspace() {
       }
     }
 
+    const initialFs =
+      typeof document !== "undefined" && Boolean(document.fullscreenElement);
+    wasFullscreenRef.current = initialFs;
+    const fsSyncRaf =
+      typeof window !== "undefined" &&
+      typeof window.requestAnimationFrame === "function"
+        ? window.requestAnimationFrame(() => {
+            if (!cancelled) {
+              setIsFullscreen(initialFs);
+              if (initialFs) {
+                setFullscreenAlert(false);
+              }
+            }
+          })
+        : null;
+
+    function onFullscreenChange() {
+      const nowFs =
+        typeof document !== "undefined" && Boolean(document.fullscreenElement);
+      const wasFs = wasFullscreenRef.current;
+      wasFullscreenRef.current = nowFs;
+      setIsFullscreen(nowFs);
+      if (nowFs) {
+        setFullscreenAlert(false);
+        return;
+      }
+      if (wasFs && !tracker.getState().stopped && !cancelled) {
+        setFullscreenAlert(true);
+        const ts = getServerNow(clockRef.current);
+        const detail =
+          "Candidate exited fullscreen mode during the assessment.";
+        queue.enqueue(
+          "fullscreen_exit",
+          {
+            reason: "exited_fullscreen",
+            detail,
+          },
+          ts
+        );
+        pushViolationPopup("Fullscreen Exited", detail, "danger");
+        recordViolationProof("fullscreen_exit", detail, ts);
+      }
+    }
+
     window.addEventListener("blur", onWindowBlur);
     window.addEventListener("focus", onWindowFocus);
     window.addEventListener("pagehide", onPageHide);
     window.addEventListener("pageshow", onPageShow);
     document.addEventListener("visibilitychange", onVisibilityChange);
+    document.addEventListener("fullscreenchange", onFullscreenChange);
 
     return () => {
       cancelled = true;
+      if (fsSyncRaf !== null && typeof window !== "undefined") {
+        window.cancelAnimationFrame?.(fsSyncRaf);
+      }
       cleanVideoEnded?.();
+      cleanAudioListeners?.();
       submitManager.dispose();
       stopTelemetryAndTimers();
       window.removeEventListener("online", handleOnline);
@@ -710,8 +1087,9 @@ export default function AssessmentWorkspace() {
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("pageshow", onPageShow);
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
     };
-  }, [phase, session, finishSubmission, stopTelemetryAndTimers]);
+  }, [phase, session, finishSubmission, stopTelemetryAndTimers, pushViolationPopup]);
 
   function handleCodeChange(nextCode) {
     if (locked) {
@@ -720,7 +1098,38 @@ export default function AssessmentWorkspace() {
     setCode(nextCode);
     if (session?.sessionId) {
       setDraftCode(session.sessionId, nextCode);
+      setDraftByLanguage(session.sessionId, language, nextCode);
     }
+  }
+
+  function handleLanguageChange(nextLanguage) {
+    if (locked || runningTests) {
+      return;
+    }
+    const normalized = normalizeLanguage(nextLanguage);
+    if (normalized === language) {
+      return;
+    }
+    const q = session?.questionData ?? getQuestionById(session?.questionId);
+    if (session?.sessionId) {
+      setDraftByLanguage(session.sessionId, language, codeRef.current);
+      setDraftLanguage(session.sessionId, normalized);
+    }
+    const restored = session?.sessionId
+      ? getDraftByLanguage(session.sessionId, normalized)
+      : null;
+    const nextCode =
+      restored !== null && restored !== undefined
+        ? restored
+        : getStarterCodeForLanguage(q, normalized);
+    setLanguage(normalized);
+    languageRef.current = normalized;
+    setCode(nextCode);
+    codeRef.current = nextCode;
+    if (session?.sessionId) {
+      setDraftCode(session.sessionId, nextCode);
+    }
+    setTestRunResult(null);
   }
 
   function handleManualSubmit() {
@@ -729,7 +1138,8 @@ export default function AssessmentWorkspace() {
     }
     submitManagerRef.current?.initiate(
       codeRef.current,
-      testSummaryRef.current
+      testSummaryRef.current,
+      languageRef.current
     );
   }
 
@@ -742,10 +1152,16 @@ export default function AssessmentWorkspace() {
     setLeftTab("tests");
 
     try {
-      const result = await runQuestionTestCases({
-        code: codeRef.current,
-        question: q,
-      });
+      const result =
+        languageRef.current === "javascript"
+          ? await runQuestionTestCases({
+              code: codeRef.current,
+              question: q,
+            })
+          : await runServerTests(session.token, {
+              code: codeRef.current,
+              language: languageRef.current,
+            });
       setTestRunResult(result);
       setSelectedCaseIndex(0);
       testSummaryRef.current = {
@@ -754,6 +1170,17 @@ export default function AssessmentWorkspace() {
         verdict: result.verdict,
         runtimeMs: result.runtimeMs,
       };
+    } catch (err) {
+      setTestRunResult({
+        ok: false,
+        verdict: "Runner Error",
+        error: err?.message || "Failed to execute test cases.",
+        passedCount: 0,
+        totalCount: q.testCases.length,
+        runtimeMs: 0,
+        logs: [],
+        results: [],
+      });
     } finally {
       setRunningTests(false);
     }
@@ -795,11 +1222,9 @@ export default function AssessmentWorkspace() {
       ts
     );
     if (length > LARGE_PASTE_THRESHOLD) {
-      captureClipboardProof(
-        "large_paste",
-        `Pasted ${length} characters into editor`,
-        ts
-      );
+      const detail = `Pasted ${length} characters into editor`;
+      pushViolationPopup("Large Paste Flagged", detail, "warning");
+      captureClipboardProof("large_paste", detail, ts);
     }
   }
 
@@ -815,11 +1240,9 @@ export default function AssessmentWorkspace() {
       ts
     );
     if (length > LARGE_PASTE_THRESHOLD) {
-      captureClipboardProof(
-        "large_copy",
-        `Copied ${length} characters`,
-        ts
-      );
+      const detail = `Copied ${length} characters`;
+      pushViolationPopup("Large Copy Flagged", detail, "warning");
+      captureClipboardProof("large_copy", detail, ts);
     }
   }
 
@@ -835,11 +1258,9 @@ export default function AssessmentWorkspace() {
       ts
     );
     if (length > LARGE_PASTE_THRESHOLD) {
-      captureClipboardProof(
-        "large_copy",
-        `Cut ${length} characters`,
-        ts
-      );
+      const detail = `Cut ${length} characters`;
+      pushViolationPopup("Large Cut Flagged", detail, "warning");
+      captureClipboardProof("large_copy", detail, ts);
     }
   }
 
@@ -855,11 +1276,9 @@ export default function AssessmentWorkspace() {
       ts
     );
     if (length > LARGE_PASTE_THRESHOLD) {
-      captureClipboardProof(
-        "large_paste",
-        `Dragged ${length} characters into editor`,
-        ts
-      );
+      const detail = `Dragged ${length} characters into editor`;
+      pushViolationPopup("Large Drag-and-Drop Flagged", detail, "warning");
+      captureClipboardProof("large_paste", detail, ts);
     }
   }
 
@@ -956,6 +1375,17 @@ export default function AssessmentWorkspace() {
 
           <div className={styles.controls}>
             <ThemeToggle />
+            <button
+              type="button"
+              className={`${styles.fullscreenBtn} ${
+                isFullscreen ? styles.fullscreenBtnActive : ""
+              }`}
+              onClick={handleToggleFullscreen}
+              disabled={locked}
+              data-testid="fullscreen-toggle-btn"
+            >
+              {isFullscreen ? "Fullscreen Active" : "Enter Fullscreen"}
+            </button>
             <div className={styles.monitoringBadge}>
               <div className={styles.monitoringText}>
                 <span className={styles.monitoringTitle}>
@@ -1009,6 +1439,72 @@ export default function AssessmentWorkspace() {
         {submitAlert && (
           <div className={styles.alert} role="alert">
             {submitAlert}
+          </div>
+        )}
+
+        {!isFullscreen && !locked && (
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="fullscreen-banner"
+            className={`${styles.fullscreenBanner} ${
+              fullscreenAlert ? styles.fullscreenBannerAlert : ""
+            }`}
+          >
+            <span>
+              {fullscreenAlert ? (
+                <>
+                  <strong>Fullscreen Exited — Violation Logged.</strong> Please
+                  return to fullscreen mode immediately.
+                </>
+              ) : (
+                <>
+                  <strong>Fullscreen Proctoring Recommended.</strong> Keep
+                  fullscreen active during the assessment.
+                </>
+              )}
+            </span>
+            <button
+              type="button"
+              className={styles.fullscreenActionBtn}
+              onClick={handleToggleFullscreen}
+            >
+              {fullscreenAlert ? "Return to Fullscreen" : "Enter Fullscreen"}
+            </button>
+          </div>
+        )}
+
+        {micDisabledAlert && (
+          <div
+            className={styles.micAlertPopup}
+            role="status"
+            aria-live="polite"
+            data-testid="mic-disabled-popup"
+          >
+            <div className={styles.micAlertBody}>
+              <strong className={styles.micAlertTitle}>
+                {micDisabledAlert.title}
+              </strong>
+              <span className={styles.micAlertDetail}>
+                {micDisabledAlert.detail}
+              </span>
+            </div>
+            <div className={styles.micAlertActions}>
+              <button
+                type="button"
+                className={styles.fullscreenActionBtn}
+                onClick={handleRetryMicrophone}
+              >
+                Retry Microphone
+              </button>
+              <button
+                type="button"
+                className={styles.popupDismissBtn}
+                onClick={() => setMicDisabledAlert(null)}
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
         )}
 
@@ -1215,7 +1711,9 @@ export default function AssessmentWorkspace() {
                   <p className={styles.caseHint}>
                     Click <strong>Run Tests</strong> below the editor to verify
                     your solution against {activeQuestion.testCases.length}{" "}
-                    automated test cases (3 sample + 2 hidden).
+                    automated test cases ({sampleCases.length} sample +{" "}
+                    {Math.max(0, activeQuestion.testCases.length - sampleCases.length)}{" "}
+                    hidden).
                   </p>
                 )}
               </div>
@@ -1229,6 +1727,8 @@ export default function AssessmentWorkspace() {
             <CodeEditor
               value={code}
               onChange={handleCodeChange}
+              language={language}
+              onLanguageChange={handleLanguageChange}
               disabled={locked}
               onPaste={handleEditorPaste}
               onCopy={handleEditorCopy}
@@ -1239,10 +1739,10 @@ export default function AssessmentWorkspace() {
             <div className={styles.editorFooter}>
               <span className={styles.runnerStatus}>
                 {runningTests
-                  ? "Running test cases in sandbox..."
+                  ? `Running ${getLanguageLabel(language)} tests...`
                   : testRunResult
                   ? `${testRunResult.verdict} • ${testRunResult.passedCount}/${testRunResult.totalCount} cases passed (${testRunResult.runtimeMs} ms)`
-                  : `Function: ${activeQuestion.functionName}(...) • ${activeQuestion.testCases.length} cases`}
+                  : `${getLanguageLabel(language)} • ${activeQuestion.functionName}(...) • ${activeQuestion.testCases.length} cases`}
               </span>
               <button
                 type="button"
@@ -1256,6 +1756,41 @@ export default function AssessmentWorkspace() {
           </section>
         </div>
       </main>
+
+      {violationPopups.length > 0 && (
+        <aside
+          className={styles.popupStack}
+          aria-label="Proctoring violation alerts"
+          data-testid="violation-popup-stack"
+        >
+          {violationPopups.map((popup) => (
+            <div
+              key={popup.id}
+              role="status"
+              aria-live="polite"
+              className={`${styles.violationToast} ${
+                popup.severity === "danger" ? styles.violationToastDanger : ""
+              }`}
+            >
+              <div className={styles.violationToastContent}>
+                <strong className={styles.violationToastTitle}>
+                  {popup.title}
+                </strong>
+                <span className={styles.violationToastDetail}>
+                  {popup.detail}
+                </span>
+              </div>
+              <button
+                type="button"
+                className={styles.popupDismissBtn}
+                onClick={() => dismissViolationPopup(popup.id)}
+              >
+                Dismiss
+              </button>
+            </div>
+          ))}
+        </aside>
+      )}
     </div>
   );
 }

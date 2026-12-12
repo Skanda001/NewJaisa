@@ -46,6 +46,12 @@ export default function OnboardingForm() {
   const [fieldErrors, setFieldErrors] = useState({});
   const [formError, setFormError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [checkingPerms, setCheckingPerms] = useState(false);
+  const [permNotice, setPermNotice] = useState("");
+  const [permStatus, setPermStatus] = useState({
+    camera: "prompt",
+    microphone: "prompt",
+  });
 
   useEffect(() => {
     if (mountState === "redirect") {
@@ -53,10 +59,96 @@ export default function OnboardingForm() {
     }
   }, [mountState, router]);
 
+  useEffect(() => {
+    if (
+      mountState !== "ready" ||
+      typeof navigator === "undefined" ||
+      typeof navigator.permissions?.query !== "function"
+    ) {
+      return;
+    }
+    let cancelled = false;
+    const cleanups = [];
+
+    async function inspectPermissions() {
+      for (const name of ["camera", "microphone"]) {
+        try {
+          const res = await navigator.permissions.query({ name });
+          if (cancelled) {
+            return;
+          }
+          setPermStatus((prev) => ({ ...prev, [name]: res.state }));
+          const onChange = () => {
+            if (!cancelled) {
+              setPermStatus((prev) => ({ ...prev, [name]: res.state }));
+            }
+          };
+          res.addEventListener?.("change", onChange);
+          cleanups.push(() => res.removeEventListener?.("change", onChange));
+        } catch {
+          // Permissions API query for camera/mic may be unavailable in some browsers.
+        }
+      }
+    }
+
+    inspectPermissions();
+    return () => {
+      cancelled = true;
+      for (const fn of cleanups) {
+        fn();
+      }
+    };
+  }, [mountState]);
+
   const checkingRedirect = mountState !== "ready";
+
+  async function handleRequestMediaPermissions() {
+    if (checkingPerms || submitting) {
+      return;
+    }
+    setFormError("");
+    setPermNotice("");
+    setCheckingPerms(true);
+    try {
+      const mediaRes = await requestCameraAndMicStream();
+      if (!mediaRes.ok) {
+        setPermStatus((prev) => ({
+          ...prev,
+          camera: mediaRes.code === "PERMISSION_DENIED" ? "denied" : prev.camera,
+        }));
+        setFormError(
+          mediaRes.message ||
+            "Camera permission was denied. Allow Camera in browser site settings and retry."
+        );
+        return;
+      }
+
+      const hasAudio =
+        !mediaRes.micBlocked && mediaRes.stream.getAudioTracks().length > 0;
+      setPermStatus({
+        camera: "granted",
+        microphone: hasAudio
+          ? "granted"
+          : mediaRes.micBlocked
+          ? "denied"
+          : "unavailable",
+      });
+      if (!hasAudio && mediaRes.micBlocked) {
+        setPermNotice(
+          "Camera is allowed, while Microphone permission is blocked in this browser/webview. You can still start the assessment (a Microphone Disabled flag will be logged), or open http://localhost:3000 in Chrome/Edge to allow Microphone."
+        );
+      }
+      stopMediaStream(mediaRes.stream);
+    } finally {
+      setCheckingPerms(false);
+    }
+  }
 
   function focusCheckIn(event) {
     event?.preventDefault();
+    if (permStatus.camera === "prompt" || permStatus.microphone === "prompt") {
+      handleRequestMediaPermissions();
+    }
     const el = document.getElementById("candidate-checkin");
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -71,6 +163,7 @@ export default function OnboardingForm() {
     }
 
     setFormError("");
+    setPermNotice("");
     const validation = validateOnboardingInput({ name, email, consent });
     if (!validation.valid) {
       setFieldErrors(validation.errors);
@@ -81,8 +174,13 @@ export default function OnboardingForm() {
     setSubmitting(true);
 
     try {
+      // Request Camera & Microphone in windowed mode first so browser prompts never conflict with fullscreen.
       const mediaRes = await requestCameraAndMicStream();
       if (!mediaRes.ok) {
+        setPermStatus((prev) => ({
+          ...prev,
+          camera: mediaRes.code === "PERMISSION_DENIED" ? "denied" : prev.camera,
+        }));
         setFormError(
           mediaRes.message ||
             "Camera access is required to start the assessment."
@@ -90,6 +188,16 @@ export default function OnboardingForm() {
         setSubmitting(false);
         return;
       }
+      const hasAudio =
+        !mediaRes.micBlocked && mediaRes.stream.getAudioTracks().length > 0;
+      setPermStatus({
+        camera: "granted",
+        microphone: hasAudio
+          ? "granted"
+          : mediaRes.micBlocked
+          ? "denied"
+          : "unavailable",
+      });
       stopMediaStream(mediaRes.stream);
 
       const result = await startSession(validation.data);
@@ -107,6 +215,15 @@ export default function OnboardingForm() {
         questionData: result.questionData,
       });
       setDraftCode(result.sessionId, result.starterCode ?? STARTER_CODE);
+
+      if (
+        typeof document !== "undefined" &&
+        !document.fullscreenElement &&
+        typeof document.documentElement?.requestFullscreen === "function"
+      ) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      }
+
       router.push("/assessment");
     } catch (err) {
       if (err instanceof ApiError && err.details) {
@@ -153,9 +270,9 @@ export default function OnboardingForm() {
 
           <div className={styles.navActions}>
             <ThemeToggle />
-            <Link href="/reviewer" className={styles.navSignIn}>
+            <a href="/reviewer" className={styles.navSignIn}>
               Sign In
-            </Link>
+            </a>
             <a
               href="#candidate-checkin"
               onClick={focusCheckIn}
@@ -182,8 +299,9 @@ export default function OnboardingForm() {
 
           <p className={styles.heroSubtitle}>
             The complete timed coding assessment platform for engineering teams.
-            Randomized LeetCode-style problems, live test-case checking,
-            camera/audio proctoring, and instant audit reports.
+            Randomized LeetCode-style problems, multi-language support (JS, Python,
+            Java, C++), live test-case checking, camera/audio proctoring, and instant
+            audit reports.
           </p>
 
           <div className={styles.heroActions}>
@@ -194,9 +312,57 @@ export default function OnboardingForm() {
             >
               Start as Candidate →
             </button>
-            <Link href="/reviewer" className={styles.heroSecondaryBtn}>
+            <a href="/reviewer" className={styles.heroSecondaryBtn}>
               Reviewer Dashboard →
-            </Link>
+            </a>
+          </div>
+
+          <div
+            className={styles.heroPermStrip}
+            aria-label="Step 1: Camera and Microphone Access"
+          >
+            <span
+              className={`${styles.permBadge} ${
+                permStatus.camera === "granted"
+                  ? styles.permGranted
+                  : permStatus.camera === "denied"
+                  ? styles.permDenied
+                  : ""
+              }`}
+            >
+              Camera:{" "}
+              {permStatus.camera === "granted"
+                ? "Allowed"
+                : permStatus.camera === "denied"
+                ? "Denied"
+                : "Needs Permission"}
+            </span>
+            <span
+              className={`${styles.permBadge} ${
+                permStatus.microphone === "granted"
+                  ? styles.permGranted
+                  : permStatus.microphone === "denied"
+                  ? styles.permDenied
+                  : ""
+              }`}
+            >
+              Microphone:{" "}
+              {permStatus.microphone === "granted"
+                ? "Allowed"
+                : permStatus.microphone === "denied"
+                ? "Denied"
+                : "Needs Permission"}
+            </span>
+            <button
+              type="button"
+              className={styles.permBtn}
+              onClick={handleRequestMediaPermissions}
+              disabled={checkingPerms || submitting}
+            >
+              {checkingPerms
+                ? "Requesting Permissions..."
+                : "Allow Camera & Microphone"}
+            </button>
           </div>
         </section>
 
@@ -212,8 +378,8 @@ export default function OnboardingForm() {
                 Candidate Onboarding
               </h2>
               <p className={styles.subtitle}>
-                Enter your details and acknowledge monitoring consent to start
-                your 15-minute timed coding assessment.
+                Step 1: Allow camera & microphone access. Step 2: Enter your
+                details and acknowledge monitoring consent to start.
               </p>
             </header>
 
@@ -231,6 +397,58 @@ export default function OnboardingForm() {
             </div>
 
             <form className={styles.form} onSubmit={handleSubmit} noValidate>
+              <div className={styles.permBox} aria-label="Device permissions">
+                <div>
+                  <strong className={styles.permTitle}>
+                    Step 1 — Camera & Microphone Permissions
+                  </strong>
+                  <div className={styles.permPills}>
+                    <span
+                      className={`${styles.permBadge} ${
+                        permStatus.camera === "granted"
+                          ? styles.permGranted
+                          : permStatus.camera === "denied"
+                          ? styles.permDenied
+                          : ""
+                      }`}
+                    >
+                      Camera:{" "}
+                      {permStatus.camera === "granted"
+                        ? "Allowed"
+                        : permStatus.camera === "denied"
+                        ? "Denied"
+                        : "Needs Permission"}
+                    </span>
+                    <span
+                      className={`${styles.permBadge} ${
+                        permStatus.microphone === "granted"
+                          ? styles.permGranted
+                          : permStatus.microphone === "denied"
+                          ? styles.permDenied
+                          : ""
+                      }`}
+                    >
+                      Microphone:{" "}
+                      {permStatus.microphone === "granted"
+                        ? "Allowed"
+                        : permStatus.microphone === "denied"
+                        ? "Denied"
+                        : "Needs Permission"}
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={styles.permBtn}
+                  onClick={handleRequestMediaPermissions}
+                  disabled={checkingPerms || submitting}
+                >
+                  {checkingPerms
+                    ? "Requesting..."
+                    : "Allow Camera & Microphone"}
+                </button>
+              </div>
+
               <div className={styles.fieldRow}>
                 <div className={styles.field}>
                   <label htmlFor="candidate-name" className={styles.label}>
@@ -304,6 +522,12 @@ export default function OnboardingForm() {
               </label>
               {fieldErrors.consent && (
                 <span className={styles.fieldError}>{fieldErrors.consent}</span>
+              )}
+
+              {permNotice && (
+                <div className={styles.permWarning} role="status">
+                  {permNotice}
+                </div>
               )}
 
               {formError && (

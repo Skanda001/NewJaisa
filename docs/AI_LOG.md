@@ -486,3 +486,26 @@ This log records every user prompt verbatim alongside a factual summary of actio
 - Updated `lib/client/cameraMonitor.js` (`buildFaceCellMask`, `detectMobilePhoneInRichGrid`, `inspectCameraFrame`) so detected ML face boxes mask out CV glare checks and skip dark-object fallback once real faces are active (`ObjectDetector` directly classifies `"cell phone"` while keeping synthetic canvas E2E compatibility).
 - Added `"face_violation"` telemetry event support across `lib/services/constants.js`, `lib/services/validation.js`, `lib/services/assessment.js` (`faceIssueCount`, `FACE_VIOLATION` flag, `multiple_faces` & `face_absent` proof labels), `components/AssessmentWorkspace.jsx`, `components/ReviewerRoster.jsx`, and `components/SessionAuditView.jsx`, and ignored vendored Emscripten glue in `eslint.config.mjs`.
 - Added unit tests (`tests/unit/telemetry.test.js`, `tests/unit/validation.test.js`, `tests/unit/assessment.test.js`) and an 11th Playwright E2E spec confirming local `.wasm` & `.tflite` assets load `200 OK` without page errors (`npm run lint`: `0` errors; `npm run test:coverage`: `10` files, `37` passed, `82.65%` statements; `npm run build`: `0` warnings; `npm run test:e2e -- --repeat-each=3`: `33/33` passed).
+
+---
+
+## Prompt 35
+
+> do it neatly now
+> i have deleted the edited code
+> add pop up if microphone disabled
+> ask for permisiion at the start
+> full screen
+> add other languages than js
+> report download using filter in reviewers ui
+> do it fast
+> do it fats without checking i ll check
+> edit code fast
+
+**Summary:** Re-implemented all requested features cleanly from the reverted baseline and rebuilt/started the production server:
+- **First-Step Permissions:** Hero permission strip + Step 1 Camera & Microphone card first inside `components/OnboardingForm.jsx`, separate `{ audio: true }` fallback in `lib/client/cameraMonitor.js`, and non-blocking warning when webview blocks mic.
+- **Disabled Microphone Popup & Violation Alerts:** Added `"mic_disabled"` telemetry, persistent `mic-disabled-popup` with **Retry Microphone** / **Dismiss** and 4s startup warm-up / 3-poll mute debouncing, plus non-blocking `role="status"` toast notifications in `components/AssessmentWorkspace.jsx`.
+- **Fullscreen Proctoring:** Added `"fullscreen_exit"` telemetry, fullscreen request on assessment start, header **Enter Fullscreen / Fullscreen Active** button, top banner, violation toast + proof on exit, and auto-exit on submit.
+- **Multi-Language Support (`JavaScript`, `Python 3`, `Java`, `C++17`):** Created `lib/services/languages.js` and `lib/services/codeExecutor.js` + `POST /api/sessions/run`, updated `lib/db/index.js`, `lib/db/queries.js`, `lib/services/validation.js`, `lib/services/highlighter.js`, `lib/client/storage.js`, `lib/client/submission.js`, `lib/client/api.js`, `components/CodeEditor.jsx`, `components/HighlightedCode.jsx`, and `components/SessionAuditView.jsx`.
+- **Reviewer Filtered Report Downloads & Question Upload:** Wired `filterReviewerSessions`, `buildReportFilterQuery`, `exportFilteredStudentReports`, `GET /api/reviewer/sessions/report` (`format=csv|json`), CSV/PDF question upload (`custom_questions`, `lib/services/questionImport.js`), and the filter + bulk download toolbar in `components/ReviewerRoster.jsx`.
+- Verified `npm run build` compiled cleanly (`0` warnings) and started `http://localhost:3000`.

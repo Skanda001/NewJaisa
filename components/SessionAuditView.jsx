@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { getLanguageLabel } from "@/lib/services/languages.js";
 import ThemeToggle from "./ThemeToggle.jsx";
 import HighlightedCode from "./HighlightedCode.jsx";
 import ScoreForm from "./ScoreForm.jsx";
@@ -147,6 +148,28 @@ function renderTimelineRow(item) {
         </>
       )}
 
+      {item.type === "mic_disabled" && (
+        <>
+          <div className={styles.eventTitle}>
+            Microphone Disabled / Muted ({item.reason ?? "unavailable"})
+          </div>
+          <div className={styles.eventDetail}>
+            {item.detail ?? "Microphone input was unavailable or muted during the assessment."}
+          </div>
+        </>
+      )}
+
+      {item.type === "fullscreen_exit" && (
+        <>
+          <div className={styles.eventTitle}>
+            Exited Fullscreen ({item.reason ?? "exited_fullscreen"})
+          </div>
+          <div className={styles.eventDetail}>
+            {item.detail ?? "Candidate exited fullscreen mode during the assessment."}
+          </div>
+        </>
+      )}
+
       {item.type === "snapshot" && (
         <>
           <div className={styles.eventTitle}>
@@ -262,6 +285,18 @@ export default function SessionAuditView({ data }) {
                 </span>
               </div>
               <div>
+                <span className={styles.metricLabel}>Mic Disabled</span>
+                <span className={styles.metricValue}>
+                  {summary.micIssueCount ?? 0}
+                </span>
+              </div>
+              <div>
+                <span className={styles.metricLabel}>Fullscreen Exits</span>
+                <span className={styles.metricValue}>
+                  {summary.fullscreenExitCount ?? 0}
+                </span>
+              </div>
+              <div>
                 <span className={styles.metricLabel}>Violation Pics</span>
                 <span className={styles.metricValue}>
                   {summary.violationProofCount ?? violationProofs.length}
@@ -345,7 +380,9 @@ export default function SessionAuditView({ data }) {
         <section className={styles.splitLayout} aria-label="Code and telemetry timeline">
           <div className={styles.card}>
             <div className={styles.codeHeaderRow}>
-              <h2 className={styles.cardTitle}>Submitted Code</h2>
+              <h2 className={styles.cardTitle}>
+                Submitted Code ({getLanguageLabel(session.language)})
+              </h2>
               {session.testSummary ? (
                 <span
                   className={`${styles.testSummaryBadge} ${
@@ -370,7 +407,10 @@ export default function SessionAuditView({ data }) {
                 <p>{session.question.prompt}</p>
               </div>
             )}
-            <HighlightedCode code={session.code} />
+            <HighlightedCode
+              code={session.code}
+              language={session.language ?? "javascript"}
+            />
           </div>
 
           <div className={styles.card}>
