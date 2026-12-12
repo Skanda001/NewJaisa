@@ -5,13 +5,13 @@
 }
 
 .topbar {
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
   border-bottom: 1px solid var(--border);
   padding: 0.85rem 1.5rem;
 }
 
 .topbarInner {
-  max-width: 1120px;
+  max-width: 1200px;
   margin: 0 auto;
   display: flex;
   flex-wrap: wrap;
@@ -21,12 +21,18 @@
 }
 
 .identity h1 {
-  font-size: 1.1rem;
-  font-weight: 700;
+  font-size: 1.15rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.brandAccent {
+  color: var(--primary);
 }
 
 .identity p {
-  font-size: 0.85rem;
+  font-size: 0.84rem;
   color: var(--text-muted);
 }
 
@@ -34,20 +40,65 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.9rem;
+  gap: 0.75rem;
 }
 
 .monitoringBadge {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.35rem 0.7rem;
+  gap: 0.65rem;
+  padding: 0.42rem 0.85rem;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 9px;
   background: var(--surface-muted);
   font-size: 0.8rem;
-  font-weight: 600;
   color: var(--text);
+}
+
+.monitoringText {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  line-height: 1.25;
+}
+
+.monitoringTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.monitoringMeta {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.audioMeterWrap {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.audioMeterTrack {
+  width: 72px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  overflow: hidden;
+}
+
+.audioMeterFill {
+  height: 100%;
+  background: var(--success);
+  transition: width 0.15s ease;
+}
+
+.audioMeterHigh {
+  background: var(--danger);
 }
 
 .statusDot {
@@ -55,22 +106,16 @@
   height: 8px;
   border-radius: 50%;
   background: var(--success);
-}
-
-.snapshotThumb {
-  width: 40px;
-  height: 30px;
-  object-fit: cover;
-  border-radius: 4px;
-  border: 1px solid var(--border);
+  box-shadow: 0 0 8px rgba(74, 222, 128, 0.55);
+  flex-shrink: 0;
 }
 
 .timer {
   font-family: var(--font-mono);
   font-size: 1.15rem;
   font-weight: 700;
-  padding: 0.35rem 0.8rem;
-  border-radius: 6px;
+  padding: 0.38rem 0.85rem;
+  border-radius: 8px;
   background: var(--surface-muted);
   border: 1px solid var(--border);
   color: var(--text);
@@ -78,18 +123,20 @@
 
 .timerUrgent {
   background: var(--danger-bg);
-  border-color: #fecaca;
+  border-color: var(--danger-border);
   color: var(--danger);
 }
 
 .submitBtn {
-  padding: 0.55rem 1.1rem;
+  padding: 0.55rem 1.15rem;
   border: none;
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--primary);
   color: #ffffff;
-  font-weight: 600;
+  font-weight: 700;
+  font-size: 0.88rem;
   cursor: pointer;
+  transition: background-color 0.15s ease;
 }
 
 .submitBtn:hover:not(:disabled) {
@@ -104,7 +151,7 @@
 .main {
   flex: 1;
   width: 100%;
-  max-width: 1120px;
+  max-width: 1200px;
   margin: 0 auto;
   padding: 1.5rem;
   display: flex;
@@ -115,16 +162,16 @@
 .questionCard {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 1.1rem 1.25rem;
+  border-radius: 12px;
+  padding: 1.15rem 1.35rem;
 }
 
 .questionLabel {
   font-size: 0.75rem;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--primary);
+  letter-spacing: 0.06em;
+  color: var(--primary-bright);
   margin-bottom: 0.35rem;
 }
 
@@ -136,9 +183,9 @@
 
 .alert {
   padding: 0.85rem 1rem;
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--danger-bg);
-  border: 1px solid #fecaca;
+  border: 1px solid var(--danger-border);
   color: var(--danger);
   font-size: 0.9rem;
 }
@@ -148,13 +195,15 @@
   margin: 4rem auto;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 14px;
   padding: 2rem;
+  box-shadow: 0 18px 45px rgba(2, 6, 23, 0.35);
 }
 
 .centerCard h1 {
   font-size: 1.35rem;
   margin-bottom: 0.6rem;
+  color: var(--text);
 }
 
 .centerCard p {
@@ -163,7 +212,17 @@
 }
 
 .secondaryLink {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  padding: 0.55rem 1rem;
+  border-radius: 8px;
+  background: var(--primary);
+  color: #ffffff;
   margin-top: 0.5rem;
   font-weight: 600;
+}
+
+.secondaryLink:hover {
+  background: var(--primary-hover);
+  text-decoration: none;
 }

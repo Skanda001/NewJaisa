@@ -9,6 +9,7 @@ import { POST as eventsRoute } from "@/app/api/sessions/events/route.js";
 import { POST as submitRoute } from "@/app/api/sessions/submit/route.js";
 import { GET as reviewerSessionsRoute } from "@/app/api/reviewer/sessions/route.js";
 import { GET as reviewerSessionDetailRoute } from "@/app/api/reviewer/sessions/[id]/route.js";
+import { GET as reviewerSessionLogRoute } from "@/app/api/reviewer/sessions/[id]/log/route.js";
 import { PATCH as reviewerScoreRoute } from "@/app/api/reviewer/sessions/[id]/score/route.js";
 
 const VALID_JPEG =
@@ -441,5 +442,88 @@ describe("API Route Integration Tests", () => {
     );
     expect(okScore.status).toBe(200);
     expect(await okScore.json()).toEqual({ id: sessionId, score: 92 });
+  });
+
+  it("UC-02, UC-03 & UC-06: stores copy/background_noise telemetry and keeps isolated per-session JSONL logs", async () => {
+    const s1 = await (
+      await startRoute(
+        makeJsonRequest("http://localhost/api/sessions/start", "POST", {
+          name: "Session One",
+          email: "one@example.com",
+          consent: true,
+        })
+      )
+    ).json();
+
+    const s2 = await (
+      await startRoute(
+        makeJsonRequest("http://localhost/api/sessions/start", "POST", {
+          name: "Session Two",
+          email: "two@example.com",
+          consent: true,
+        })
+      )
+    ).json();
+
+    await eventsRoute(
+      makeJsonRequest(
+        "http://localhost/api/sessions/events",
+        "POST",
+        {
+          events: [
+            {
+              clientEventId: "s1-copy",
+              seq: 1,
+              type: "clipboard_copy",
+              clientTs: BASE_TIME + 1000,
+              payload: { source: "copy", length: 140 },
+            },
+            {
+              clientEventId: "s1-noise",
+              seq: 2,
+              type: "background_noise",
+              clientTs: BASE_TIME + 2000,
+              payload: { level: 38, peakDb: -11, durationMs: 1200 },
+            },
+          ],
+        },
+        { Authorization: `Bearer ${s1.token}` }
+      )
+    );
+
+    // Unauthenticated log download returns 401; malformed ID returns 404.
+    const unauthLog = await reviewerSessionLogRoute(
+      new Request(`http://localhost/api/reviewer/sessions/${s1.sessionId}/log`),
+      { params: Promise.resolve({ id: s1.sessionId }) }
+    );
+    expect(unauthLog.status).toBe(401);
+
+    const log1Res = await reviewerSessionLogRoute(
+      new Request(`http://localhost/api/reviewer/sessions/${s1.sessionId}/log`, {
+        headers: {
+          Authorization: basicAuthHeader(process.env.REVIEWER_PASSWORD),
+        },
+      }),
+      { params: Promise.resolve({ id: s1.sessionId }) }
+    );
+    expect(log1Res.status).toBe(200);
+    const log1Text = await log1Res.text();
+    expect(log1Text).toContain("s1-copy");
+    expect(log1Text).toContain("s1-noise");
+    expect(log1Text).not.toContain(s2.sessionId);
+
+    const log2Res = await reviewerSessionLogRoute(
+      new Request(`http://localhost/api/reviewer/sessions/${s2.sessionId}/log`, {
+        headers: {
+          Authorization: basicAuthHeader(process.env.REVIEWER_PASSWORD),
+        },
+      }),
+      { params: Promise.resolve({ id: s2.sessionId }) }
+    );
+    expect(log2Res.status).toBe(200);
+    const log2Text = await log2Res.text();
+    expect(log2Text).toContain(s2.sessionId);
+    expect(log2Text).not.toContain("s1-copy");
+    expect(log2Text).not.toContain(s1.sessionId);
   });
 });

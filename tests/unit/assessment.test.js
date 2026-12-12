@@ -94,6 +94,32 @@ describe("Assessment timing, status, and telemetry flags", () => {
     // Blur #4 had no following focus.
     const lastBlur = fourSwitches101Drop.timeline.find((e) => e.seq === 7);
     expect(lastBlur.noReturnRecorded).toBe(true);
+
+    // Background noise & large copy events trigger flags and counts.
+    const noiseAndCopy = analyzeSessionTelemetry(baseSession, [
+      {
+        id: 1,
+        seq: 1,
+        type: "clipboard_copy",
+        client_ts: 2000,
+        payload: JSON.stringify({ source: "copy", length: 120 }),
+      },
+      {
+        id: 2,
+        seq: 2,
+        type: "background_noise",
+        client_ts: 3000,
+        payload: JSON.stringify({ level: 40, peakDb: -10, durationMs: 1250 }),
+      },
+    ]);
+    expect(noiseAndCopy.summary.copyCount).toBe(1);
+    expect(noiseAndCopy.summary.largeCopyCount).toBe(1);
+    expect(noiseAndCopy.summary.noiseCount).toBe(1);
+    expect(noiseAndCopy.summary.flaggedEventCount).toBe(2);
+    expect(noiseAndCopy.summary.flags.map((f) => f.code)).toEqual([
+      "LARGE_COPY",
+      "BACKGROUND_NOISE",
+    ]);
   });
 
   it("UC-06: produces safe fallback timeline entries for corrupt, unknown, missing, and empty telemetry", () => {

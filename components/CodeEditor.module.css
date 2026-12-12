@@ -2,7 +2,7 @@
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 12px;
   background: var(--surface);
   overflow: hidden;
 }
@@ -11,7 +11,7 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 0.5rem 0.85rem;
+  padding: 0.55rem 0.95rem;
   background: var(--surface-muted);
   border-bottom: 1px solid var(--border);
   font-size: 0.8rem;
@@ -21,14 +21,14 @@
 .editorArea {
   display: flex;
   position: relative;
-  height: 420px;
-  background: #ffffff;
+  height: 430px;
+  background: var(--code-bg);
 }
 
 .gutter {
-  width: 3.2rem;
-  padding: 0.75rem 0.5rem;
-  background: var(--surface-muted);
+  width: 3.3rem;
+  padding: 0.85rem 0.55rem;
+  background: var(--code-gutter-bg);
   border-right: 1px solid var(--border);
   font-family: var(--font-mono);
   font-size: 0.875rem;
@@ -48,7 +48,7 @@
   flex: 1;
   width: 100%;
   height: 100%;
-  padding: 0.75rem 1rem;
+  padding: 0.85rem 1rem;
   border: none;
   resize: none;
   font-family: var(--font-mono);
@@ -70,7 +70,7 @@
 }
 
 .textarea:disabled {
-  background: #f8fafc;
+  background: var(--surface-muted);
   color: var(--text-muted);
   cursor: not-allowed;
 }

@@ -24,6 +24,13 @@ export default defineConfig({
     baseURL: MAIN_BASE_URL,
     trace: "on-first-retry",
     ...devices["Desktop Chrome"],
+    permissions: ["microphone"],
+    launchOptions: {
+      args: [
+        "--use-fake-ui-for-media-stream",
+        "--use-fake-device-for-media-stream",
+      ],
+    },
   },
   webServer: [
     {

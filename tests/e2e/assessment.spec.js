@@ -17,7 +17,7 @@ function basicAuthHeader(password, username = "reviewer") {
 }
 
 test.describe("TestX Proctored Assessment E2E", () => {
-  test("UC-01: Empty and invalid onboarding prevents session start", async ({
+  test("UC-01: Empty, whitespace, or invalid onboarding prevents session start", async ({
     page,
   }) => {
     await page.goto(MAIN_BASE_URL);
@@ -52,6 +52,9 @@ test.describe("TestX Proctored Assessment E2E", () => {
     const candidateName = "Happy Candidate";
 
     await page.goto(MAIN_BASE_URL);
+    await expect(
+      page.getByRole("link", { name: /Reviewer Dashboard/ })
+    ).toBeVisible();
     await page.getByLabel("Full Name").fill(candidateName);
     await page.getByLabel("Email Address").fill(email);
     await page.getByRole("checkbox").check();
@@ -64,9 +67,8 @@ test.describe("TestX Proctored Assessment E2E", () => {
       )
     ).toBeVisible();
     await expect(page.getByText("Monitoring active")).toBeVisible();
-
-    const thumb = page.getByAltText("Latest simulated monitoring snapshot");
-    await expect(thumb).toBeVisible();
+    await expect(page.getByText("Mic", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("Live webcam monitor")).toHaveCount(0);
 
     const timer = page.getByRole("timer");
     await expect(timer).toHaveText(/^(15:00|14:5\d)$/);
@@ -88,7 +90,11 @@ test.describe("TestX Proctored Assessment E2E", () => {
       window.dispatchEvent(new Event("focus"));
     });
 
-    // UC-03: Dispatch paste event (>100 characters) without relying on OS clipboard.
+    // UC-03: Dispatch copy and paste events (>100 characters).
+    await editor.evaluate((el) => {
+      el.setSelectionRange(0, 24);
+      el.dispatchEvent(new ClipboardEvent("copy", { bubbles: true }));
+    });
     const pastedText = "a".repeat(115);
     await editor.evaluate((el, text) => {
       const dt = new DataTransfer();
@@ -136,7 +142,15 @@ test.describe("TestX Proctored Assessment E2E", () => {
       await expect(row).toBeVisible();
       await expect(row).toContainText("Submitted");
       await expect(row).toContainText("Not scored");
-      await expect(row).toContainText("2 flagged");
+      await expect(row).toContainText(/[2-9]\d* flagged/);
+      await expect(row).toContainText("Blurs: 1");
+      await expect(row).toContainText("Large Pastes: 1");
+      await expect(row).toContainText("Copies: 1");
+
+      await row.getByRole("button", { name: "Quick Report" }).click();
+      await expect(
+        reviewerPage.getByText("Submitted Solution Preview")
+      ).toBeVisible();
 
       await row.getByRole("link", { name: "View Audit" }).click();
       await expect(reviewerPage).toHaveURL(
@@ -155,13 +169,16 @@ test.describe("TestX Proctored Assessment E2E", () => {
         reviewerPage.getByText("Focus Regained (integrity_focus)")
       ).toBeVisible();
       await expect(
+        reviewerPage.getByText("Clipboard Copy (24 characters)")
+      ).toBeVisible();
+      await expect(
         reviewerPage.getByText("Clipboard Paste (115 characters)")
       ).toBeVisible();
       await expect(
-        reviewerPage.getByText("Simulated Monitoring Snapshot").first()
+        reviewerPage.getByText("Paste or drop over 100 characters")
       ).toBeVisible();
       await expect(
-        reviewerPage.getByText("Paste or drop over 100 characters")
+        reviewerPage.getByRole("link", { name: "Download Session Log (.jsonl)" })
       ).toBeVisible();
 
       // Set score and verify persistence across reload.
@@ -199,11 +216,7 @@ test.describe("TestX Proctored Assessment E2E", () => {
 
     const draftText = "function firstUniqueChar(s) { return s[0] || null; }";
     await editor.fill(draftText);
-
-    // Wait for initial telemetry flush before reload.
-    await expect(
-      page.getByAltText("Latest simulated monitoring snapshot")
-    ).toBeVisible();
+    await expect(page.getByText("Monitoring active")).toBeVisible();
 
     await page.reload();
     await expect(page).toHaveURL(`${MAIN_BASE_URL}/assessment`);

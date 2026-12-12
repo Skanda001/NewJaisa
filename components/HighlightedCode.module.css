@@ -1,7 +1,7 @@
 .codeFrame {
   border: 1px solid var(--border);
-  border-radius: 8px;
-  background: #ffffff;
+  border-radius: 10px;
+  background: var(--code-bg);
   font-family: var(--font-mono);
   font-size: 0.85rem;
   line-height: 1.55;
@@ -16,7 +16,7 @@
 }
 
 .lineRow:hover {
-  background: #f8fafc;
+  background: var(--code-line-hover);
 }
 
 .lineNum {
@@ -24,7 +24,7 @@
   padding: 0 0.65rem;
   text-align: right;
   color: var(--text-muted);
-  background: var(--surface-muted);
+  background: var(--code-gutter-bg);
   border-right: 1px solid var(--border);
   user-select: none;
   flex-shrink: 0;
@@ -46,36 +46,36 @@
 }
 
 .tokKeyword {
-  color: #7c3aed;
+  color: var(--tok-keyword);
   font-weight: 600;
 }
 
 .tokLiteral {
-  color: #0284c7;
+  color: var(--tok-literal);
   font-weight: 600;
 }
 
 .tokString {
-  color: #15803d;
+  color: var(--tok-string);
 }
 
 .tokComment {
-  color: #64748b;
+  color: var(--tok-comment);
   font-style: italic;
 }
 
 .tokNumber {
-  color: #b45309;
+  color: var(--tok-number);
 }
 
 .tokOperator {
-  color: #334155;
+  color: var(--tok-operator);
 }
 
 .tokPunctuation {
-  color: #475569;
+  color: var(--tok-punctuation);
 }
 
 .tokPlain {
-  color: #0f172a;
+  color: var(--tok-plain);
 }

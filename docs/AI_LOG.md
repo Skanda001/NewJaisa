@@ -268,3 +268,125 @@ This log records every user prompt verbatim alongside a factual summary of actio
 - Completed `docs/WALKTHROUGH.md`, `docs/TEST_MATRIX.md` (20 automated `Pass` rows across `UC-01`–`UC-06` + 6 manual `Not run` rows), `docs/BUG_LOG.md` (6 entries covering bugs found and edge cases designed for), and `README.md` (fresh-clone setup, Mermaid architecture diagram, rationale, verified commands/coverage, trade-offs, limitations, and AI disclosure placeholders).
 - Clean temporary-folder clone audit caught a fresh-install `node-gyp rebuild` failure on `better-sqlite3@13.2.0` when `package-lock.json` omitted `"gypfile": false`; added `.npmrc` (`ignore-scripts=true`), logged Entry 6 in `docs/BUG_LOG.md`, updated `README.md`, and re-verified the clean temp-folder audit (`npm install`, `playwright install chromium`, `npm run lint`, `npm run test`, `npm run build`, `npm run test:e2e`) with all steps exiting `0`.
 - Ran final workspace verification: `npm run lint` (0 errors), `npm run test:coverage` (9 files, 31 tests passed; `84.01%` statements), `npm run build` (0 warnings; DB pages/routes marked `ƒ Dynamic`), and `npm run test:e2e` (6/6 passed in `24.1s`).
+
+---
+
+## Prompt 14
+
+> is it completely done
+
+**Summary:** Verified final workspace file tree against all 10 checkpoints and confirmed all engineering, testing, screenshot, and documentation deliverables are complete; summarized the remaining human-only submission items (git commits, 6 manual test rows in `docs/TEST_MATRIX.md`, `README.md` AI disclosure placeholders, and local `.env.local` setup if running locally).
+
+---
+
+## Prompt 15
+
+> demo
+
+**Summary:** Started a production server on `http://localhost:3000` (with `DATABASE_PATH=./data/demo.db` and `REVIEWER_PASSWORD=demo-password`) outside the sandbox and ran a live browser demo session (`Demo Candidate` / `demo-candidate@example.com`) through onboarding, code editing, focus switch telemetry, submission confirmation, and return to `/`, leaving the server running for interactive candidate and reviewer exploration.
+
+---
+
+## Prompt 16
+
+> The monitoring part is not procper check with the requirements
+
+**Summary:** Audited all monitoring requirements across the Google Doc and brief, identified three monitoring UX and scheduling gaps, and fixed them:
+- Replaced the tiny `40x30` dark snapshot thumbnail in `components/AssessmentWorkspace.jsx` / `AssessmentWorkspace.module.css` with a legible `96x72` snapshot preview inside the `"Monitoring active"` badge plus a `"Simulated • <time> (30s)"` timestamp readout.
+- Updated `lib/client/snapshot.js` to draw a high-contrast `160x120` frame with local `HH:MM:SS` time matching the reviewer audit clock.
+- Added `getLastSnapshot` / `setLastSnapshot` in `lib/client/storage.js` so refreshing `/assessment` restores the cached snapshot badge and preserves the 30-second capture schedule instead of emitting an extra snapshot on reload.
+- Added snapshot storage assertions in `tests/unit/client-core.test.js`, refreshed `docs/screenshots/`, and re-ran `npm run lint` (0 errors), `npm run test:coverage` (9 files, 31 passed), `npm run build` (0 warnings), and `npm run test:e2e` (6/6 passed).
+
+---
+
+## Prompt 17
+
+> where is the db
+
+**Summary:** Reported the exact SQLite database paths inside `data/` (`demo.db` for the demo server, `e2e-main.db` / `e2e-short.db` for Playwright E2E, and default `./data/assessment.db`).
+
+---
+
+## Prompt 18
+
+> Two important things
+
+---
+
+## Prompt 19
+
+> i want real camera monitoring
+> not synthetic
+> also implement background noise ,webcam monitor,copy paste and every sessions log should be seperate
+
+---
+
+## Prompt 20
+
+> yes move on
+
+**Summary:** Upgraded monitoring to real webcam + microphone proctoring, copy/paste telemetry, and isolated per-session logs:
+- Replaced simulated snapshots with real `navigator.mediaDevices.getUserMedia({ video: true, audio: true })` verification at onboarding and live `<video>` webcam monitoring + `160x120` JPEG frame capture (`lib/client/snapshot.js`).
+- Added Web Audio API `AnalyserNode` background noise monitoring (`lib/client/audioMonitor.js`) with sustain + cooldown gating, live mic level meter in `AssessmentWorkspace.jsx`, `background_noise` telemetry validation, and reviewer timeline/flag integration.
+- Added `clipboard_copy` (`copy` / `cut`) capture alongside `clipboard_paste` (`paste` / `drop`) in `lib/client/clipboard.js`, `components/CodeEditor.jsx`, and `components/AssessmentWorkspace.jsx`.
+- Added isolated per-session `.jsonl` log files (`lib/db/sessionLogs.js` in `data/<dbBase>-logs/<sessionId>.jsonl`) and `GET /api/reviewer/sessions/[id]/log` with Basic Auth + download link in `components/SessionAuditView.jsx`.
+- Updated `playwright.config.mjs` with Chromium fake media stream flags (`--use-fake-ui-for-media-stream`, `--use-fake-device-for-media-stream`), expanded unit/integration/E2E tests (`33` Vitest tests, `6` Playwright tests), refreshed `docs/screenshots/`, and updated `README.md`, `docs/WALKTHROUGH.md`, and `docs/TEST_MATRIX.md`.
+
+---
+
+## Prompt 21
+
+> is it done
+
+---
+
+## Prompt 22
+
+> demo
+
+**Summary:** Verified the live demo server (`http://localhost:3000` with `DATABASE_PATH=./data/demo.db` and `REVIEWER_PASSWORD=demo-password`) is running outside the sandbox and ready for interactive candidate and reviewer walkthroughs.
+
+---
+
+## Prompt 23
+
+> run server
+
+**Summary:** Verified the background production server (`http://localhost:3000`) is running outside the sandbox and provided direct access URLs plus the local terminal commands (`npm run start` / `npm run dev`).
+
+---
+
+## Prompt 24
+
+> where is the reviewers view/
+
+**Summary:** Provided the live reviewer portal URLs (`/reviewer` and `/reviewer/sessions/[id]`), Basic Auth credentials for the running demo server, and file links to the reviewer routes and components.
+
+---
+
+## Prompt 25
+
+> make it available on the dashboard at login and also dont ask for session id and just show the history of test and their required summary /reort
+
+**Summary:** Added a direct **Reviewer Dashboard →** link on `/` (`components/OnboardingForm.jsx`) and upgraded `/reviewer` (`lib/db/queries.js`, `lib/services/sessions.js`, `components/ReviewerRoster.jsx`) to display the full candidate test history, integrity summary metrics (`Blurs`, `Large Pastes`, `Copies`, `Noise`), threshold flags, inline expandable **Quick Report** preview (submitted code + details without needing a session ID), **View Audit**, and **Download Log (`.jsonl`)** links; updated `tests/e2e/assessment.spec.js` and `scripts/capture-screenshots.mjs`, verified `lint`, `test:coverage` (`33` passed), `build` (`0` warnings), `test:e2e` (`6/6` passed), and restarted the live demo server on `http://localhost:3000`.
+
+---
+
+## Prompt 26
+
+> remove camera monitoring
+
+**Summary:** Removed all camera/webcam monitoring from client proctoring while retaining microphone background-noise monitoring, focus switching, clipboard copy/cut/paste telemetry, and isolated per-session logs:
+- Deleted `lib/client/snapshot.js`, removed `getLastSnapshot`/`setLastSnapshot` from `lib/client/storage.js`, added `requestMicrophoneStream`/`stopMediaStream` (`getUserMedia({ audio: true })`) to `lib/client/audioMonitor.js`, and updated `components/OnboardingForm.jsx`, `components/AssessmentWorkspace.jsx`, `components/AssessmentWorkspace.module.css`, and `lib/services/validation.js` to degrade gracefully without blocking on camera/mic permissions.
+- Updated `playwright.config.mjs`, `tests/unit/client-core.test.js`, `tests/unit/telemetry.test.js`, `tests/e2e/assessment.spec.js`, `scripts/capture-screenshots.mjs`, `README.md`, `docs/WALKTHROUGH.md`, and `docs/TEST_MATRIX.md`.
+
+---
+
+## Prompt 27
+
+> uses similar ui
+
+**Summary:** Redesigned the TestX interface across candidate and reviewer views around the dark-navy (`#070b14`) and electric-blue (`#3b82f6`) theme with a persistent **Light / Dark** toggle (`components/ThemeToggle.jsx`, `app/globals.css`):
+- Rebuilt `components/OnboardingForm.jsx` and `components/OnboardingForm.module.css` with top navigation (`TestX`, section links, Light/Dark switcher, `Sign In`, `Get Started`), centered hero (`Conduct Exams. Securely. Smartly.`), `Start as Candidate →` and `Reviewer Dashboard →` actions, Candidate Onboarding check-in card, and bottom capability cards.
+- Updated `components/AssessmentWorkspace.jsx`, `components/AssessmentWorkspace.module.css`, `components/CodeEditor.module.css`, `components/ReviewerRoster.jsx`, `components/ReviewerRoster.module.css`, `components/SessionAuditView.jsx`, `components/SessionAuditView.module.css`, `components/HighlightedCode.module.css`, and `docs/WALKTHROUGH.md` to share the dark-first CSS variable design system and regenerated `docs/screenshots/`.
+- Verified `npm run lint` (`0` errors), `npm run test:coverage` (`9` files, `33` passed; `81.96%` statements), `npm run build` (`0` warnings, all DB routes `ƒ Dynamic`), and `npm run test:e2e -- --repeat-each=3` (`18/18` passed).

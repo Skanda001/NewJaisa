@@ -90,7 +90,9 @@ describe("SQLite database layer", () => {
         payloadJson: JSON.stringify({ source: "visibility" }),
       },
     ]);
-    expect(batch1).toEqual({ status: "ok", acceptedIds: ["evt-1"] });
+    expect(batch1.status).toBe("ok");
+    expect(batch1.acceptedIds).toEqual(["evt-1"]);
+    expect(batch1.insertedEvents).toHaveLength(1);
 
     // Duplicate clientEventId is idempotently accepted without creating a second row.
     const batchDup = insertValidatedEvents(session.id, [
@@ -103,7 +105,11 @@ describe("SQLite database layer", () => {
         payloadJson: JSON.stringify({ source: "visibility" }),
       },
     ]);
-    expect(batchDup).toEqual({ status: "ok", acceptedIds: ["evt-1"] });
+    expect(batchDup).toEqual({
+      status: "ok",
+      acceptedIds: ["evt-1"],
+      insertedEvents: [],
+    });
     expect(listEventsBySessionId(session.id)).toHaveLength(1);
 
     const firstSubmit = submitSessionAtomic({

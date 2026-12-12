@@ -1,4 +1,8 @@
+"use client";
+
+import { Fragment, useState } from "react";
 import Link from "next/link";
+import ThemeToggle from "@/components/ThemeToggle.jsx";
 import styles from "./ReviewerRoster.module.css";
 
 function getStatusClassName(status) {
@@ -12,6 +16,8 @@ function getStatusClassName(status) {
 }
 
 export default function ReviewerRoster({ sessions = [] }) {
+  const [expandedId, setExpandedId] = useState(null);
+
   const submittedCount = sessions.filter((s) => s.status === "Submitted").length;
   const inProgressCount = sessions.filter(
     (s) => s.status === "In-Progress"
@@ -21,21 +27,32 @@ export default function ReviewerRoster({ sessions = [] }) {
     (s) => s.flaggedCount > 0 || s.late
   ).length;
 
+  function toggleExpanded(id) {
+    setExpandedId((prev) => (prev === id ? null : id));
+  }
+
   return (
     <div className={styles.page}>
       <header className={styles.header}>
         <div className={styles.headerInner}>
           <div>
-            <span className={styles.eyebrow}>TestX Reviewer Portal</span>
-            <h1 className={styles.title}>Candidate Assessment Roster</h1>
+            <span className={styles.eyebrow}>
+              Test<span className={styles.brandAccent}>X</span> Reviewer Portal
+            </span>
+            <h1 className={styles.title}>
+              Assessment History & Integrity Reports
+            </h1>
             <p className={styles.subtitle}>
-              Inspect active, expired, and submitted attempts along with
-              integrity telemetry flags.
+              Complete history of candidate attempts, integrity summaries,
+              proctoring flags, and per-session downloadable logs.
             </p>
           </div>
-          <Link href="/" className={styles.navLink}>
-            Candidate Onboarding
-          </Link>
+          <div className={styles.headerActions}>
+            <ThemeToggle />
+            <Link href="/" className={styles.navLink}>
+              Candidate Onboarding
+            </Link>
+          </div>
         </div>
       </header>
 
@@ -72,57 +89,173 @@ export default function ReviewerRoster({ sessions = [] }) {
             <table className={styles.table}>
               <thead>
                 <tr>
-                  <th scope="col">Candidate</th>
-                  <th scope="col">Email</th>
+                  <th scope="col">Candidate & History</th>
                   <th scope="col">Status</th>
+                  <th scope="col">Summary Report</th>
                   <th scope="col">Score</th>
                   <th scope="col">Flagged Events</th>
-                  <th scope="col">Audit</th>
+                  <th scope="col">Report & Audit</th>
                 </tr>
               </thead>
               <tbody>
-                {sessions.map((session) => (
-                  <tr key={session.id}>
-                    <td className={styles.candidateName}>{session.name}</td>
-                    <td className={styles.emailCell}>{session.email}</td>
-                    <td>
-                      <span
-                        className={`${styles.badge} ${getStatusClassName(
-                          session.status
-                        )}`}
-                      >
-                        {session.status}
-                      </span>
-                      {session.late && (
-                        <span className={styles.lateTag}>(Late)</span>
+                {sessions.map((session) => {
+                  const summary = session.summary ?? {
+                    blurCount: 0,
+                    largePasteCount: 0,
+                    copyCount: 0,
+                    noiseCount: 0,
+                    flags: [],
+                  };
+                  const isExpanded = expandedId === session.id;
+
+                  return (
+                    <Fragment key={session.id}>
+                      <tr>
+                        <td>
+                          <div className={styles.candidateName}>
+                            {session.name}
+                          </div>
+                          <div className={styles.emailCell}>{session.email}</div>
+                          <div
+                            className={styles.timeMeta}
+                            suppressHydrationWarning
+                          >
+                            Started:{" "}
+                            {new Date(session.startedAt).toLocaleString()}
+                            {session.submittedAt
+                              ? ` • Submitted: ${new Date(
+                                  session.submittedAt
+                                ).toLocaleString()}`
+                              : ""}
+                          </div>
+                        </td>
+                        <td>
+                          <span
+                            className={`${styles.badge} ${getStatusClassName(
+                              session.status
+                            )}`}
+                          >
+                            {session.status}
+                          </span>
+                          {session.late && (
+                            <span className={styles.lateTag}>(Late)</span>
+                          )}
+                        </td>
+                        <td>
+                          <div className={styles.reportMetrics}>
+                            <span className={styles.metricPill}>
+                              Blurs: {summary.blurCount}
+                            </span>
+                            <span className={styles.metricPill}>
+                              Large Pastes: {summary.largePasteCount}
+                            </span>
+                            <span className={styles.metricPill}>
+                              Copies: {summary.copyCount ?? 0}
+                            </span>
+                            <span className={styles.metricPill}>
+                              Noise: {summary.noiseCount ?? 0}
+                            </span>
+                          </div>
+                          <div className={styles.flagsRow}>
+                            {summary.flags.length === 0 ? (
+                              <span className={styles.cleanTag}>
+                                No threshold flags
+                              </span>
+                            ) : (
+                              summary.flags.map((flag) => (
+                                <span key={flag.code} className={styles.flagTag}>
+                                  {flag.label}
+                                </span>
+                              ))
+                            )}
+                          </div>
+                        </td>
+                        <td>
+                          {session.score === null ||
+                          session.score === undefined ? (
+                            <span className={styles.notScored}>Not scored</span>
+                          ) : (
+                            <strong>{session.score} / 100</strong>
+                          )}
+                        </td>
+                        <td>
+                          {session.flaggedCount > 0 ? (
+                            <span className={styles.flaggedBadge}>
+                              {session.flaggedCount} flagged
+                            </span>
+                          ) : (
+                            <span className={styles.cleanCount}>0</span>
+                          )}
+                        </td>
+                        <td>
+                          <div className={styles.actionsCell}>
+                            <button
+                              type="button"
+                              className={styles.toggleReportBtn}
+                              onClick={() => toggleExpanded(session.id)}
+                            >
+                              {isExpanded ? "Hide Report" : "Quick Report"}
+                            </button>
+                            <Link
+                              href={`/reviewer/sessions/${session.id}`}
+                              className={styles.inspectLink}
+                            >
+                              View Audit
+                            </Link>
+                            <a
+                              href={`/api/reviewer/sessions/${session.id}/log`}
+                              download={`session-${session.id}.jsonl`}
+                              className={styles.subLink}
+                            >
+                              Download Log (.jsonl)
+                            </a>
+                          </div>
+                        </td>
+                      </tr>
+                      {isExpanded && (
+                        <tr className={styles.expandedRow}>
+                          <td colSpan={6}>
+                            <div className={styles.expandedPanel}>
+                              <div>
+                                <strong>Submitted Solution Preview</strong>
+                                <pre className={styles.codePreview}>
+                                  {session.code || "No code submitted yet."}
+                                </pre>
+                              </div>
+                              <div>
+                                <strong>Integrity Report Details</strong>
+                                <ul className={styles.summaryList}>
+                                  <li>
+                                    Tab / Window Switches: {summary.blurCount}
+                                  </li>
+                                  <li>
+                                    Large Pastes / Drops (&gt;100 chars):{" "}
+                                    {summary.largePasteCount}
+                                  </li>
+                                  <li>
+                                    Copy / Cut Events: {summary.copyCount ?? 0}
+                                  </li>
+                                  <li>
+                                    Background Noise Spikes:{" "}
+                                    {summary.noiseCount ?? 0}
+                                  </li>
+                                  <li>
+                                    Total Recorded Events:{" "}
+                                    {session.eventCount ?? 0}
+                                  </li>
+                                  <li>
+                                    Late Submission:{" "}
+                                    {session.late ? "Yes" : "No"}
+                                  </li>
+                                </ul>
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
                       )}
-                    </td>
-                    <td>
-                      {session.score === null || session.score === undefined ? (
-                        <span className={styles.notScored}>Not scored</span>
-                      ) : (
-                        <strong>{session.score} / 100</strong>
-                      )}
-                    </td>
-                    <td>
-                      {session.flaggedCount > 0 ? (
-                        <span className={styles.flaggedBadge}>
-                          {session.flaggedCount} flagged
-                        </span>
-                      ) : (
-                        <span className={styles.cleanCount}>0</span>
-                      )}
-                    </td>
-                    <td>
-                      <Link
-                        href={`/reviewer/sessions/${session.id}`}
-                        className={styles.inspectLink}
-                      >
-                        View Audit
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
+                    </Fragment>
+                  );
+                })}
               </tbody>
             </table>
           )}

@@ -15,6 +15,10 @@ function cleanupDb() {
       force: true,
     });
   }
+  fs.rmSync(
+    path.resolve(process.cwd(), "./data/walkthrough-screenshots-logs"),
+    { recursive: true, force: true }
+  );
 }
 
 async function waitForServer(url, timeoutMs = 30_000) {
@@ -53,12 +57,18 @@ async function main() {
 
   try {
     await waitForServer(BASE_URL);
-    const browser = await chromium.launch();
+    const browser = await chromium.launch({
+      args: [
+        "--use-fake-ui-for-media-stream",
+        "--use-fake-device-for-media-stream",
+      ],
+    });
 
     try {
       // 1-3: Candidate onboarding -> workspace -> submitted
       const candidateCtx = await browser.newContext({
         viewport: { width: 1280, height: 800 },
+        permissions: ["microphone"],
       });
       const page = await candidateCtx.newPage();
 
@@ -82,7 +92,10 @@ async function main() {
       const editor = page.getByLabel("JavaScript code editor");
       await editor.waitFor({ state: "visible" });
       await page
-        .getByAltText("Latest simulated monitoring snapshot")
+        .getByText("Monitoring active")
+        .waitFor({ state: "visible" });
+      await page
+        .getByText("Mic", { exact: true })
         .waitFor({ state: "visible" });
 
       const sampleSolution = [
@@ -137,6 +150,7 @@ async function main() {
       // 4: Offline retry state screenshot
       const offlineCtx = await browser.newContext({
         viewport: { width: 1280, height: 800 },
+        permissions: ["microphone"],
       });
       const offlinePage = await offlineCtx.newPage();
       await offlinePage.goto(BASE_URL);
@@ -185,7 +199,9 @@ async function main() {
       const revPage = await reviewerCtx.newPage();
       await revPage.goto(`${BASE_URL}/reviewer`);
       await revPage
-        .getByRole("heading", { name: "Candidate Assessment Roster" })
+        .getByRole("heading", {
+          name: "Assessment History & Integrity Reports",
+        })
         .waitFor({ state: "visible" });
       await revPage.screenshot({
         path: path.join(SCREENSHOT_DIR, "05-reviewer-roster.png"),

@@ -68,14 +68,14 @@ npm run dev
 
 ```mermaid
 flowchart LR
-  C["Candidate Browser (/ and /assessment)"] -->|"localStorage + Web Locks + Queue"| CL["lib/client (clock, focus, queue, submit)"]
+  C["Candidate Browser (/ and /assessment)"] -->|"AudioContext + Focus/Clipboard Queue"| CL["lib/client (clock, focus, audio, clipboard, submit)"]
   CL -->|"Bearer Token JSON APIs"| API["app/api/sessions/*"]
   R["Reviewer Browser (/reviewer*)"] -->|"HTTP Basic Auth"| PX["proxy.js"]
   PX -->|"Authorized"| RP["Reviewer Pages & APIs"]
   API --> SVC["lib/services (rules, validation, auth)"]
   RP --> SVC
-  SVC --> DB["lib/db (SQLite WAL + FK)"]
-  DB --> FILE[("data/assessment.db")]
+  SVC --> DB["lib/db (SQLite WAL + FK + Per-Session .jsonl Logs)"]
+  DB --> FILE[("data/*.db & *-logs/<sessionId>.jsonl")]
 ```
 
 ---
@@ -87,8 +87,8 @@ All scripts avoid inline environment variables so they run identically on Window
 | Command | Purpose | Verified Result |
 | --- | --- | --- |
 | `npm run lint` | Run ESLint (`eslint-config-next`) | Passed (`0` errors, `0` warnings) |
-| `npm run test` | Run Vitest unit & integration suites (`tests/unit`, `tests/integration`) | `9` files, `31` tests passed |
-| `npm run test:coverage` | Run Vitest with V8 coverage (`@vitest/coverage-v8`) | `9` files, `31` tests passed (`84.01%` statements, `72.56%` branches, `84.51%` functions) |
+| `npm run test` | Run Vitest unit & integration suites (`tests/unit`, `tests/integration`) | `9` files, `33` tests passed |
+| `npm run test:coverage` | Run Vitest with V8 coverage (`@vitest/coverage-v8`) | `9` files, `33` tests passed (`81.96%` statements, `71.17%` branches, `81.5%` functions) |
 | `npm run build` | Production build (all DB-backed pages/GET APIs marked `ƒ Dynamic`) | Compiled cleanly (`0` warnings) |
 | `npm run test:e2e` | Run Playwright E2E suite against 2 production servers (`900s` & `6s` duration) | `6 passed` (`18 passed` across `--repeat-each=3`) |
 
@@ -98,7 +98,9 @@ All scripts avoid inline environment variables so they run identically on Window
 
 - **One attempt per normalized email:** Repeat starts with the same email return `409 Conflict` so candidates cannot reset the authoritative server clock.
 - **Any non-empty Basic Auth username:** `proxy.js` and reviewer API routes accept any non-empty username paired with `REVIEWER_PASSWORD` using constant-time SHA-256 digest comparison.
-- **Simulated visual heartbeat:** Periodic snapshots draw a `160x120` JPEG canvas frame with the server timestamp rather than requesting real `getUserMedia` camera permissions.
+- **Microphone background-noise monitoring (no camera monitoring):** During the workspace session, `lib/client/audioMonitor.js` requests audio-only permissions (`navigator.mediaDevices.getUserMedia({ audio: true })`) and runs a Web Audio `AnalyserNode` RMS/dBFS detector with sustain + cooldown gating (`10s`) to flag sustained background noise (`background_noise`), degrading gracefully if a microphone is unavailable. Playwright E2E uses Chromium's `--use-fake-ui-for-media-stream` and `--use-fake-device-for-media-stream` flags to verify the real audio monitoring pipeline headlessly.
+- **Copy/cut/paste telemetry:** Tracks `clipboard_copy` (`copy`/`cut`) and `clipboard_paste` (`paste`/`drop`) character lengths without capturing clipboard contents.
+- **Separate per-session log files:** In addition to SQLite (`sessions` + `events`), every session writes an isolated append-only `.jsonl` log (`data/<dbBase>-logs/<sessionId>.jsonl`) downloadable via `GET /api/reviewer/sessions/:id/log`.
 - **Single-tab Web Lock in queued mode:** `acquireWorkspaceLock` requests an exclusive lock in queued mode and releases it on effect cleanup so React StrictMode double mounts in development never self-block, while concurrent second tabs remain blocked and idle.
 - **Client clock tamper resistance:** Countdown display and event `client_ts` stamps derive from `serverNow + (performance.now() - anchor)` and re-sync on visibility/API responses, rather than trusting `Date.now()`.
 
@@ -106,8 +108,8 @@ All scripts avoid inline environment variables so they run identically on Window
 
 ## Known Limitations
 
-- **Client telemetry can be blocked or spoofed:** Browser extensions, DevTools, or altered client code can suppress or forge client-side events; server deadlines (`expires_at + 10s grace`) remain authoritative.
-- **Snapshots are simulated:** Canvas frames demonstrate the periodic capture and audit pipeline rather than real webcam or screen recording.
+- **Client telemetry can be blocked or spoofed:** Browser extensions, DevTools, or virtual microphone drivers can alter audio or telemetry signals; server deadlines (`expires_at + 10s grace`) remain authoritative.
+- **No continuous audio or video recording:** Camera/webcam capture is removed; only background-noise spike metadata, focus/tab switches, and copy/cut/paste character counts are persisted to keep storage and bandwidth lightweight.
 - **Second devices are undetectable:** Using an external phone or secondary computer outside the browser session cannot be observed by client-side telemetry.
 
 ---

@@ -9,6 +9,8 @@ export default function CodeEditor({
   onChange,
   disabled = false,
   onPaste,
+  onCopy,
+  onCut,
   onDrop,
 }) {
   const textareaRef = useRef(null);
@@ -84,6 +86,8 @@ export default function CodeEditor({
           onKeyDown={handleKeyDown}
           onScroll={handleScroll}
           onPaste={onPaste}
+          onCopy={onCopy}
+          onCut={onCut}
           onDrop={onDrop}
           disabled={disabled}
           spellCheck={false}

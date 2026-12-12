@@ -1,13 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/client/api.js";
 import {
+  computeAudioMetrics,
+  createNoiseDetector,
+  requestMicrophoneStream,
+  stopMediaStream,
+} from "@/lib/client/audioMonitor.js";
+import {
   buildClipboardPayload,
+  extractCopyLength,
   extractDropLength,
   extractPasteLength,
 } from "@/lib/client/clipboard.js";
 import { createEventQueue, selectNextBatch } from "@/lib/client/eventQueue.js";
 import { createFocusTracker } from "@/lib/client/focusTracker.js";
-import { captureSimulatedSnapshot } from "@/lib/client/snapshot.js";
 import { getAwayState } from "@/lib/client/storage.js";
 
 function createMemoryStorage() {
@@ -153,7 +159,7 @@ describe("Client telemetry modules", () => {
     ]);
   });
 
-  it("UC-03: clipboard and drop helpers record character counts safely and never throw", () => {
+  it("UC-03: clipboard copy, paste, and drop helpers record character counts safely and never throw", () => {
     expect(
       extractPasteLength({
         clipboardData: { getData: () => "const a = 1;" },
@@ -164,8 +170,14 @@ describe("Client telemetry modules", () => {
         dataTransfer: { getData: () => "dropped" },
       })
     ).toBe(7);
+    expect(
+      extractCopyLength({
+        target: { selectionStart: 2, selectionEnd: 15 },
+      })
+    ).toBe(13);
 
     expect(extractPasteLength(null)).toBe(0);
+    expect(extractCopyLength(null, null)).toBe(0);
     expect(
       extractPasteLength({
         clipboardData: {
@@ -185,43 +197,104 @@ describe("Client telemetry modules", () => {
       source: "paste",
       length: 101,
     });
+    expect(buildClipboardPayload("copy", 42)).toEqual({
+      source: "copy",
+      length: 42,
+    });
+    expect(buildClipboardPayload("cut", 15)).toEqual({
+      source: "cut",
+      length: 15,
+    });
     expect(buildClipboardPayload("drop", -5)).toEqual({
       source: "drop",
       length: 0,
     });
   });
 
-  it("UC-02: captureSimulatedSnapshot draws a 160x120 JPEG canvas frame and falls back safely", () => {
-    const fillText = vi.fn();
-    const fakeCanvas = {
-      width: 0,
-      height: 0,
-      getContext: () => ({
-        fillStyle: "",
-        strokeStyle: "",
-        lineWidth: 0,
-        font: "",
-        fillRect: vi.fn(),
-        strokeRect: vi.fn(),
-        beginPath: vi.fn(),
-        arc: vi.fn(),
-        fill: vi.fn(),
-        fillText,
-      }),
-      toDataURL: (mime) =>
-        mime === "image/jpeg" ? "data:image/jpeg;base64,/9j/AAAA" : "",
-    };
+  it("UC-02: requestMicrophoneStream requests audio-only permissions and stopMediaStream stops tracks", async () => {
+    const unsupported = await requestMicrophoneStream({ mediaDevices: null });
+    expect(unsupported.ok).toBe(false);
+    expect(unsupported.code).toBe("MEDIA_UNSUPPORTED");
 
-    const url = captureSimulatedSnapshot(1_700_000_000_000, {
-      doc: { createElement: () => fakeCanvas },
+    const denied = await requestMicrophoneStream({
+      mediaDevices: {
+        getUserMedia: async () => {
+          const err = new Error("Denied");
+          err.name = "NotAllowedError";
+          throw err;
+        },
+      },
     });
-    expect(fakeCanvas.width).toBe(160);
-    expect(fakeCanvas.height).toBe(120);
-    expect(fillText).toHaveBeenCalled();
-    expect(url).toBe("data:image/jpeg;base64,/9j/AAAA");
+    expect(denied.ok).toBe(false);
+    expect(denied.code).toBe("NotAllowedError");
 
-    const fallback = captureSimulatedSnapshot(1_700_000_000_000, { doc: null });
-    expect(fallback.startsWith("data:image/jpeg;base64,")).toBe(true);
+    const stopEmpty = vi.fn();
+    const emptyAudio = await requestMicrophoneStream({
+      mediaDevices: {
+        getUserMedia: async () => ({
+          getAudioTracks: () => [],
+          getTracks: () => [{ stop: stopEmpty }],
+        }),
+      },
+    });
+    expect(emptyAudio.ok).toBe(false);
+    expect(emptyAudio.code).toBe("MISSING_AUDIO_TRACK");
+    expect(stopEmpty).toHaveBeenCalledTimes(1);
+
+    const stopAudio = vi.fn();
+    const fakeStream = {
+      getAudioTracks: () => [{ stop: stopAudio }],
+      getTracks: () => [{ stop: stopAudio }],
+    };
+    const getUserMedia = vi.fn(async () => fakeStream);
+    const granted = await requestMicrophoneStream({
+      mediaDevices: { getUserMedia },
+    });
+    expect(granted.ok).toBe(true);
+    expect(getUserMedia).toHaveBeenCalledWith({ audio: true });
+    stopMediaStream(granted.stream);
+    expect(stopAudio).toHaveBeenCalledTimes(1);
+  });
+
+  it("UC-02: audioMonitor ignores quiet room baseline and logs sustained background noise with cooldown", () => {
+    const quiet = new Uint8Array(64).fill(128);
+    expect(computeAudioMetrics(quiet)).toEqual({ level: 0, peakDb: -80 });
+
+    const loud = new Uint8Array(64).map((_, i) => (i % 2 === 0 ? 180 : 76));
+    const loudMetrics = computeAudioMetrics(loud);
+    expect(loudMetrics.level).toBeGreaterThan(20);
+    expect(loudMetrics.peakDb).toBeGreaterThan(-20);
+
+    const detected = [];
+    const detector = createNoiseDetector({
+      thresholdLevel: 12,
+      sustainMs: 1000,
+      cooldownMs: 5000,
+      onNoiseDetected: (evt) => detected.push(evt),
+    });
+
+    // Brief spike < 1000ms resets without firing.
+    expect(detector.evaluateSample(loud, 1000)).toBeNull();
+    expect(detector.evaluateSample(quiet, 1500)).toBeNull();
+    expect(detected).toHaveLength(0);
+
+    // Sustained noise >= 1000ms emits once, then respects cooldown.
+    expect(detector.evaluateSample(loud, 2000)).toBeNull();
+    const first = detector.evaluateSample(loud, 3100);
+    expect(first).toBeTruthy();
+    expect(first.durationMs).toBe(1100);
+    expect(detected).toHaveLength(1);
+
+    // Within 5000ms cooldown does not re-emit; quiet resets sustain window.
+    expect(detector.evaluateSample(loud, 4000)).toBeNull();
+    expect(detector.evaluateSample(loud, 5500)).toBeNull();
+    expect(detector.evaluateSample(quiet, 6000)).toBeNull();
+    expect(detected).toHaveLength(1);
+
+    // After cooldown expires (>= 8100ms), new sustained noise requires sustainMs again.
+    expect(detector.evaluateSample(loud, 8200)).toBeNull();
+    expect(detector.evaluateSample(loud, 9300)).toBeTruthy();
+    expect(detected).toHaveLength(2);
   });
 
   it("UC-02, UC-03 & UC-04: event queue batches under limit, preserves in-flight enqueues, deduplicates, and stops after 3 failures", async () => {

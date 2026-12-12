@@ -124,9 +124,36 @@ describe("Validation rules", () => {
       seq: 5,
       type: "snapshot",
       clientTs: 2000,
-      payload: { dataUrl: VALID_JPEG },
+      payload: { dataUrl: VALID_JPEG, source: "webcam" },
     });
     expect(validSnapshot.valid).toBe(true);
+
+    const validCopy = validateTelemetryEvent({
+      clientEventId: "evt-6",
+      seq: 6,
+      type: "clipboard_copy",
+      clientTs: 2100,
+      payload: { source: "copy", length: 55 },
+    });
+    expect(validCopy.valid).toBe(true);
+
+    const validNoise = validateTelemetryEvent({
+      clientEventId: "evt-7",
+      seq: 7,
+      type: "background_noise",
+      clientTs: 2200,
+      payload: { level: 34, peakDb: -12, durationMs: 1200 },
+    });
+    expect(validNoise.valid).toBe(true);
+
+    const invalidNoise = validateTelemetryEvent({
+      clientEventId: "evt-8",
+      seq: 8,
+      type: "background_noise",
+      clientTs: 2200,
+      payload: { level: 250 },
+    });
+    expect(invalidNoise.valid).toBe(false);
 
     expect(validateEventsBatchBody({ events: [] }).valid).toBe(true);
     expect(validateEventsBatchBody({ events: "bad" }).valid).toBe(false);

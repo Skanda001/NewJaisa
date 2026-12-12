@@ -1,4 +1,5 @@
 import Link from "next/link";
+import ThemeToggle from "./ThemeToggle.jsx";
 import HighlightedCode from "./HighlightedCode.jsx";
 import ScoreForm from "./ScoreForm.jsx";
 import SnapshotThumbnail from "./SnapshotThumbnail.jsx";
@@ -103,12 +104,42 @@ function renderTimelineRow(item) {
         </>
       )}
 
+      {item.type === "clipboard_copy" && (
+        <>
+          <div className={styles.eventTitle}>
+            {item.source === "cut" ? "Clipboard Cut" : "Clipboard Copy"} (
+            {item.length} characters)
+          </div>
+          <div className={styles.eventDetail}>
+            {item.flagged
+              ? "Flagged: exceeds 100-character threshold"
+              : "Logged copy/cut operation"}
+          </div>
+        </>
+      )}
+
+      {item.type === "background_noise" && (
+        <>
+          <div className={styles.eventTitle}>
+            Background Noise Detected (Level {item.level}%)
+          </div>
+          <div className={styles.eventDetail}>
+            {item.peakDb !== null ? `Peak ${item.peakDb} dBFS` : "Audio spike"}
+            {item.durationMs !== null ? ` • Sustained ${item.durationMs}ms` : ""}
+          </div>
+        </>
+      )}
+
       {item.type === "snapshot" && (
         <>
-          <div className={styles.eventTitle}>Simulated Monitoring Snapshot</div>
+          <div className={styles.eventTitle}>
+            {item.source === "webcam"
+              ? "Webcam Monitoring Snapshot"
+              : "Monitoring Snapshot"}
+          </div>
           <SnapshotThumbnail
             src={item.dataUrl}
-            alt={`Simulated snapshot at ${item.offset ?? "+00:00"}`}
+            alt={`Webcam snapshot at ${item.offset ?? "+00:00"}`}
             className={styles.thumb}
             fallbackClassName={styles.thumbFallback}
           />
@@ -140,6 +171,7 @@ export default function SessionAuditView({ data }) {
           </div>
 
           <div className={styles.statusRow}>
+            <ThemeToggle />
             <span className={`${styles.badge} ${getStatusClass(session.status)}`}>
               {session.status}
             </span>
@@ -166,6 +198,18 @@ export default function SessionAuditView({ data }) {
                 </span>
               </div>
               <div>
+                <span className={styles.metricLabel}>Copy / Cut Events</span>
+                <span className={styles.metricValue}>
+                  {summary.copyCount ?? 0}
+                </span>
+              </div>
+              <div>
+                <span className={styles.metricLabel}>Background Noise</span>
+                <span className={styles.metricValue}>
+                  {summary.noiseCount ?? 0}
+                </span>
+              </div>
+              <div>
                 <span className={styles.metricLabel}>Flagged Events</span>
                 <span className={styles.metricValue}>
                   {summary.flaggedEventCount}
@@ -189,6 +233,16 @@ export default function SessionAuditView({ data }) {
           <div className={styles.card}>
             <h2 className={styles.cardTitle}>Reviewer Evaluation</h2>
             <ScoreForm sessionId={session.id} initialScore={session.score} />
+            <div className={styles.logDownloadRow}>
+              <span>Isolated log: {session.logFileName ?? `${session.id}.jsonl`}</span>
+              <a
+                href={`/api/reviewer/sessions/${session.id}/log`}
+                download={session.logFileName ?? `${session.id}.jsonl`}
+                className={styles.downloadLogLink}
+              >
+                Download Session Log (.jsonl)
+              </a>
+            </div>
           </div>
         </section>
 

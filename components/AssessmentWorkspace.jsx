@@ -4,9 +4,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import CodeEditor from "@/components/CodeEditor.jsx";
+import ThemeToggle from "@/components/ThemeToggle.jsx";
 import { ApiError, fetchSessionMe } from "@/lib/client/api.js";
 import {
+  requestMicrophoneStream,
+  startMicrophoneMonitor,
+  stopMediaStream,
+} from "@/lib/client/audioMonitor.js";
+import {
   buildClipboardPayload,
+  extractCopyLength,
   extractDropLength,
   extractPasteLength,
 } from "@/lib/client/clipboard.js";
@@ -21,7 +28,6 @@ import {
 import { createEventQueue } from "@/lib/client/eventQueue.js";
 import { createFocusTracker } from "@/lib/client/focusTracker.js";
 import { acquireWorkspaceLock } from "@/lib/client/lock.js";
-import { captureSimulatedSnapshot } from "@/lib/client/snapshot.js";
 import {
   clearLastCompleted,
   clearSessionStorage,
@@ -37,7 +43,6 @@ import { createSubmitManager } from "@/lib/client/submission.js";
 import { ASSESSMENT_QUESTION, STARTER_CODE } from "@/lib/services/constants.js";
 import styles from "./AssessmentWorkspace.module.css";
 
-const SNAPSHOT_INTERVAL_MS = 30_000;
 const FLUSH_INTERVAL_MS = 4_000;
 
 export default function AssessmentWorkspace() {
@@ -50,17 +55,20 @@ export default function AssessmentWorkspace() {
   const [locked, setLocked] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitAlert, setSubmitAlert] = useState("");
+  const [micStatus, setMicStatus] = useState("starting"); // starting | active | unavailable
+  const [micLevel, setMicLevel] = useState(0);
   const [receipt, setReceipt] = useState(null);
-  const [latestSnapshotUrl, setLatestSnapshotUrl] = useState("");
 
   const clockRef = useRef(null);
   const codeRef = useRef(code);
+  const streamRef = useRef(null);
+  const audioMonitorRef = useRef(null);
   const deadlineCancelRef = useRef(null);
   const displayTimerRef = useRef(null);
   const queueRef = useRef(null);
   const trackerRef = useRef(null);
   const submitManagerRef = useRef(null);
-  const telemetryTimersRef = useRef({ snapshot: null, flush: null });
+  const flushTimerRef = useRef(null);
 
   useEffect(() => {
     codeRef.current = code;
@@ -68,13 +76,14 @@ export default function AssessmentWorkspace() {
 
   const stopTelemetryAndTimers = useCallback(() => {
     trackerRef.current?.stop();
-    if (telemetryTimersRef.current.snapshot) {
-      clearInterval(telemetryTimersRef.current.snapshot);
-      telemetryTimersRef.current.snapshot = null;
-    }
-    if (telemetryTimersRef.current.flush) {
-      clearInterval(telemetryTimersRef.current.flush);
-      telemetryTimersRef.current.flush = null;
+    audioMonitorRef.current?.stop();
+    audioMonitorRef.current = null;
+    stopMediaStream(streamRef.current);
+    streamRef.current = null;
+
+    if (flushTimerRef.current) {
+      clearInterval(flushTimerRef.current);
+      flushTimerRef.current = null;
     }
     if (displayTimerRef.current) {
       clearInterval(displayTimerRef.current);
@@ -235,6 +244,8 @@ export default function AssessmentWorkspace() {
       return;
     }
 
+    let cancelled = false;
+
     const queue = createEventQueue({
       sessionId: session.sessionId,
       token: session.token,
@@ -291,7 +302,6 @@ export default function AssessmentWorkspace() {
     }
     window.addEventListener("online", handleOnline);
 
-    // If a submit was already started before reload, resume it without restarting telemetry.
     if (submitManager.resumeOnLoad()) {
       return () => {
         submitManager.dispose();
@@ -328,25 +338,42 @@ export default function AssessmentWorkspace() {
     trackerRef.current = tracker;
     tracker.restoreOnLoad();
 
-    function captureAndEnqueueSnapshot() {
-      if (tracker.getState().stopped) {
+    async function startAudioMonitoring() {
+      const micRes = await requestMicrophoneStream();
+      if (cancelled || tracker.getState().stopped) {
+        stopMediaStream(micRes.stream);
         return;
       }
-      const ts = getServerNow(clockRef.current);
-      const dataUrl = captureSimulatedSnapshot(ts);
-      setLatestSnapshotUrl(dataUrl);
-      queue.enqueue("snapshot", { dataUrl }, ts);
+      if (!micRes.ok) {
+        setMicStatus("unavailable");
+        return;
+      }
+      streamRef.current = micRes.stream;
+      setMicStatus("active");
+      audioMonitorRef.current = startMicrophoneMonitor(micRes.stream, {
+        getTimestamp: () => getServerNow(clockRef.current),
+        onLevel: ({ level }) => {
+          if (!cancelled) {
+            setMicLevel(level);
+          }
+        },
+        onNoiseDetected: (payload) => {
+          if (!tracker.getState().stopped) {
+            queue.enqueue(
+              "background_noise",
+              payload,
+              getServerNow(clockRef.current)
+            );
+          }
+        },
+      });
     }
 
-    captureAndEnqueueSnapshot();
-    queue.flushOnce({ keepalive: false });
+    startAudioMonitoring();
 
-    telemetryTimersRef.current = {
-      snapshot: setInterval(captureAndEnqueueSnapshot, SNAPSHOT_INTERVAL_MS),
-      flush: setInterval(() => {
-        queue.flushOnce({ keepalive: false });
-      }, FLUSH_INTERVAL_MS),
-    };
+    flushTimerRef.current = setInterval(() => {
+      queue.flushOnce({ keepalive: false });
+    }, FLUSH_INTERVAL_MS);
 
     updateDisplay();
     armDeadlineTimer();
@@ -397,6 +424,7 @@ export default function AssessmentWorkspace() {
     document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
+      cancelled = true;
       submitManager.dispose();
       stopTelemetryAndTimers();
       window.removeEventListener("online", handleOnline);
@@ -433,6 +461,30 @@ export default function AssessmentWorkspace() {
     queueRef.current.enqueue(
       "clipboard_paste",
       buildClipboardPayload("paste", length),
+      getServerNow(clockRef.current)
+    );
+  }
+
+  function handleEditorCopy(event) {
+    if (locked || !queueRef.current) {
+      return;
+    }
+    const length = extractCopyLength(event);
+    queueRef.current.enqueue(
+      "clipboard_copy",
+      buildClipboardPayload("copy", length),
+      getServerNow(clockRef.current)
+    );
+  }
+
+  function handleEditorCut(event) {
+    if (locked || !queueRef.current) {
+      return;
+    }
+    const length = extractCopyLength(event);
+    queueRef.current.enqueue(
+      "clipboard_copy",
+      buildClipboardPayload("cut", length),
       getServerNow(clockRef.current)
     );
   }
@@ -498,29 +550,50 @@ export default function AssessmentWorkspace() {
     buttonLabel = "Submission Locked";
   }
 
+  const noiseActive = micLevel >= 12;
+
   return (
     <div className={styles.page}>
       <header className={styles.topbar}>
         <div className={styles.topbarInner}>
           <div className={styles.identity}>
-            <h1>TestX Assessment</h1>
+            <h1>
+              Test<span className={styles.brandAccent}>X</span> Assessment
+            </h1>
             <p>
               {session.name} ({session.email})
             </p>
           </div>
 
           <div className={styles.controls}>
+            <ThemeToggle />
             <div className={styles.monitoringBadge}>
-              <span className={styles.statusDot} aria-hidden="true" />
-              <span>Monitoring active</span>
-              {latestSnapshotUrl && (
-                /* eslint-disable-next-line @next/next/no-img-element */
-                <img
-                  src={latestSnapshotUrl}
-                  alt="Latest simulated monitoring snapshot"
-                  className={styles.snapshotThumb}
-                />
-              )}
+              <div className={styles.monitoringText}>
+                <span className={styles.monitoringTitle}>
+                  <span className={styles.statusDot} aria-hidden="true" />
+                  <span>Monitoring active</span>
+                </span>
+                {micStatus === "active" ? (
+                  <div className={styles.audioMeterWrap}>
+                    <span>Mic</span>
+                    <div className={styles.audioMeterTrack} aria-hidden="true">
+                      <div
+                        className={`${styles.audioMeterFill} ${
+                          noiseActive ? styles.audioMeterHigh : ""
+                        }`}
+                        style={{ width: `${micLevel}%` }}
+                      />
+                    </div>
+                    <span>{micLevel}%</span>
+                  </div>
+                ) : (
+                  <span className={styles.monitoringMeta}>
+                    {micStatus === "unavailable"
+                      ? "Focus & Clipboard (Mic unavailable)"
+                      : "Focus, Clipboard & Mic"}
+                  </span>
+                )}
+              </div>
             </div>
 
             <div
@@ -544,7 +617,11 @@ export default function AssessmentWorkspace() {
       </header>
 
       <main className={styles.main}>
-        <section className={styles.questionCard} aria-labelledby="prompt-label">
+        <section
+          className={styles.questionCard}
+          aria-labelledby="prompt-label"
+          onCopy={handleEditorCopy}
+        >
           <div id="prompt-label" className={styles.questionLabel}>
             Problem Prompt
           </div>
@@ -564,6 +641,8 @@ export default function AssessmentWorkspace() {
           onChange={handleCodeChange}
           disabled={locked}
           onPaste={handleEditorPaste}
+          onCopy={handleEditorCopy}
+          onCut={handleEditorCut}
           onDrop={handleEditorDrop}
         />
       </main>

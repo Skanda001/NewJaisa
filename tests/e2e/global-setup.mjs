@@ -6,7 +6,7 @@ export default function globalSetup() {
   if (fs.existsSync(dataDir)) {
     for (const file of fs.readdirSync(dataDir)) {
       if (file.startsWith("e2e-")) {
-        fs.rmSync(path.join(dataDir, file), { force: true });
+        fs.rmSync(path.join(dataDir, file), { recursive: true, force: true });
       }
     }
   }

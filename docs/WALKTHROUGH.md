@@ -8,7 +8,8 @@ This visual guide walks through every candidate and reviewer screen in **TestX**
 
 ![Candidate Onboarding](screenshots/01-onboarding.png)
 
-- Collects **Full Name**, **Email Address**, and explicit consent for webcam/screen monitoring (stating clearly that captured snapshots are simulated periodic frames).
+- Top bar features the **TestX** wordmark, section anchors, a **Light / Dark** theme toggle, **Sign In** (Reviewer Portal), and **Get Started** jump CTA alongside the hero **Start as Candidate →** and **Reviewer Dashboard →** buttons.
+- Collects **Full Name**, **Email Address**, and explicit consent for microphone background-noise, tab/focus-switch, and clipboard copy/cut/paste monitoring (without camera/webcam capture).
 - **Start Assessment** stays disabled until consent is ticked and while a request is in flight.
 - Rejects empty, whitespace-only, or invalid inputs on both client and server, and enforces one attempt per email (`409 Conflict` on repeat start).
 - Redirects to `/assessment` automatically if `localStorage` holds an active token or pending submission.
@@ -20,8 +21,8 @@ This visual guide walks through every candidate and reviewer screen in **TestX**
 ![Candidate Coding Workspace](screenshots/02-workspace.png)
 
 - Displays the assessment prompt (`firstUniqueChar(s)`), a monospace code editor with synchronized line numbers (`Tab` inserts 2 spaces, `20,000` character cap), and live draft persistence in `localStorage`.
-- Header bar shows candidate identity, the **Monitoring active** badge with the latest simulated `160x120` JPEG canvas snapshot thumbnail, a server-synced countdown timer starting at `15:00`, and **Submit Assessment**.
-- Enforces single-tab execution via the Web Locks API and captures strictly alternating `integrity_blur` / `integrity_focus` events, `clipboard_paste` / drag-drop character counts, and `30s` simulated snapshots into a persistent `<50 KB` batched queue.
+- Header bar shows candidate identity, the **Monitoring active** widget (live microphone noise level meter with graceful fallback status when a mic is unavailable, plus focus/clipboard proctoring status), a server-synced countdown timer starting at `15:00`, and **Submit Assessment**.
+- Enforces single-tab execution via the Web Locks API and captures strictly alternating `integrity_blur` / `integrity_focus`, `clipboard_copy` (`copy`/`cut`), `clipboard_paste` (`paste`/`drop`), and `background_noise` spikes into a persistent `<50 KB` batched queue.
 
 ---
 
@@ -47,7 +48,7 @@ This visual guide walks through every candidate and reviewer screen in **TestX**
 
 ![Reviewer Candidate Roster](screenshots/05-reviewer-roster.png)
 
-- Protected by HTTP Basic authentication in `proxy.js` (using `REVIEWER_PASSWORD`; access denied when unset).
+- Protected by HTTP Basic authentication in `proxy.js` (using `REVIEWER_PASSWORD`; access denied when unset), with a **Light / Dark** theme switcher in the header.
 - Summarizes attempt counts (`Total`, `Submitted`, `In-Progress`, `Expired`, `Sessions with Flags`) and lists each attempt with status badge, score (`Not scored` until graded), flagged event count, and **View Audit** link.
 
 ---
@@ -56,8 +57,8 @@ This visual guide walks through every candidate and reviewer screen in **TestX**
 
 ![Reviewer Session Audit](screenshots/06-reviewer-audit.png)
 
-- Side-by-side view of the syntax-highlighted submission (rendered as React elements without `dangerouslySetInnerHTML`) and chronological telemetry timeline with `+mm:ss` offsets, paste/drop lengths, simulated snapshot thumbnails, and highlighted flagged events.
-- Displays **Integrity Summary & Flags** (`>3` tab switches, `>100`-character paste/drop, late submission) and an interactive **0–100 Score** form persisted via `PATCH /api/reviewer/sessions/:id/score`.
+- Side-by-side view of the syntax-highlighted submission (rendered as React elements without `dangerouslySetInnerHTML`) and chronological telemetry timeline with `+mm:ss` offsets, copy/cut/paste/drop lengths, background-noise spike details, and highlighted flagged events.
+- Displays **Integrity Summary & Flags** (`>3` tab switches, `>100`-character paste/drop/copy, background noise detected, late submission), an interactive **0–100 Score** form (`PATCH /api/reviewer/sessions/:id/score`), and a **Download Session Log (`.jsonl`)** link for the session's isolated log file (`GET /api/reviewer/sessions/:id/log`).
 - Gracefully renders fallback rows (`Unreadable event`, `Missing events`, `No telemetry recorded`, `No return recorded`, and `Snapshot unavailable`) if telemetry is missing or corrupted.
 
 ---
