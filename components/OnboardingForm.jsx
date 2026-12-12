@@ -102,7 +102,9 @@ export default function OnboardingForm() {
         startedAt: result.startedAt,
         expiresAt: result.expiresAt,
         serverNow: result.serverNow,
+        questionId: result.questionId,
         question: result.question,
+        questionData: result.questionData,
       });
       setDraftCode(result.sessionId, result.starterCode ?? STARTER_CODE);
       router.push("/assessment");
@@ -180,8 +182,8 @@ export default function OnboardingForm() {
 
           <p className={styles.heroSubtitle}>
             The complete timed coding assessment platform for engineering teams.
-            Tab-switch proctoring, background audio detection, copy/paste
-            telemetry, and instant audit reports.
+            Randomized LeetCode-style problems, live test-case checking,
+            camera/audio proctoring, and instant audit reports.
           </p>
 
           <div className={styles.heroActions}>

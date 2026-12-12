@@ -429,3 +429,60 @@ This log records every user prompt verbatim alongside a factual summary of actio
 - Added `8x6` spatial camera grid anomaly detection in `lib/client/cameraMonitor.js` (`computeFrameGrid`, `evaluateCameraGridAnomaly`, `inspectCameraFrame`) running every `1s` in `components/AssessmentWorkspace.jsx` (after a 1s auto-exposure warm-up) to detect glowing phone/screen glare (`phone_screen_glare`), sustained held object/device occlusions (`camera_device_object`), and covered lenses (`camera_blocked`), automatically capturing `320x240` Violation Camera Proof photos.
 - Added immediate inline violation proof thumbnail strips directly in flagged `/reviewer` rows (`components/ReviewerRoster.jsx`, `components/ReviewerRoster.module.css`) so reviewers see proof photos immediately on the dashboard in addition to Quick Report and `/reviewer/sessions/[id]`.
 - Added unit tests and an 8th Playwright E2E test using `canvas.captureStream()` (`tests/unit/telemetry.test.js`, `tests/e2e/assessment.spec.js`), documented Bug Entry 7 (`docs/BUG_LOG.md`), refreshed screenshots, and verified `npm run lint` (`0` errors), `npm run test:coverage` (`9` files, `34` passed; `80.33%` statements), `npm run build` (`0` warnings), and `npm run test:e2e -- --repeat-each=3` (`24/24` passed).
+
+---
+
+## Prompt 31
+
+> also change questions randomly like leetcode side by side
+> use test case check for the code lik e leetcode
+
+**Summary:** Upgraded TestX to assign random coding problems per session in a LeetCode-style side-by-side workspace with sandboxed client-side test-case verification:
+- Created `lib/services/questions.js` with a 5-problem JavaScript question bank (`first-unique-char`, `two-sum`, `valid-palindrome`, `valid-anagram`, `max-subarray`), each with prompt descriptions, examples, constraints, starter code, and 5 test cases (3 sample + 2 hidden), plus `pickRandomQuestion`, `getQuestionById`, `deepEqual`, and `formatTestValue`.
+- Updated SQLite schema & migrations (`lib/db/index.js`, `lib/db/queries.js`), API validation (`lib/services/validation.js`), and session services (`lib/services/sessions.js`) to store and restore `question_id` and structured `test_summary` JSON per session while preserving backwards compatibility.
+- Built `lib/client/codeRunner.js` (`runQuestionTestCases`, `buildTestRunSummary`, `evaluateCasesPure`) executing candidate code in an ephemeral opaque-origin `<iframe sandbox="allow-scripts">` with a `1500ms` infinite-loop kill switch and zero access to parent storage, tokens, or Node.js.
+- Redesigned `/assessment` (`components/AssessmentWorkspace.jsx`, `components/AssessmentWorkspace.module.css`, `components/CodeEditor.module.css`) into a responsive side-by-side split view (left: **Description** and **Test Cases** tabs with Case 1–3 + Hidden 1–2 pills, verdict banner, stdout, expected vs actual output; right: syntax/line-numbered editor + **Run Tests** button) and added assigned problem + test verdict pills/headers in `components/ReviewerRoster.jsx` and `components/SessionAuditView.jsx`.
+- Added `tests/unit/questions-and-runner.test.js`, DB migration & route integration tests (`tests/unit/db.test.js`, `tests/integration/api-routes.test.js`), and updated/expanded Playwright E2E specs (`tests/e2e/assessment.spec.js`), refreshed screenshots (`scripts/capture-screenshots.mjs`), updated docs, and verified `npm run lint` (`0` errors), `npm run test:coverage` (`10` files, `37` passed; `80.44%` statements), `npm run build` (`0` warnings), and `npm run test:e2e -- --repeat-each=3` (`27/27` passed).
+
+---
+
+## Prompt 32
+
+> the only thing to be done is mobile detection
+> do that quickly
+
+**Summary:** Upgraded mobile phone detection across camera computer vision, peripheral hardware detection, workspace polling, and reviewer proof reporting:
+- Upgraded `lib/client/cameraMonitor.js` (`computeRichFrameGrid`, `detectMobilePhoneInRichGrid`, `inspectCameraFrame`) with a `16x12` multi-feature spatial analyzer measuring luminance, cool OLED/LCD screen backlight bias (`B - R`), and horizontal/vertical bezel edge contrast alongside 4-connected region clustering — catching lit screens (`phone_screen_glare`), dark-mode/matte phones (`mobile_phone_detected`), and self-framed backlit phone screens while freezing baseline adaptation during localized changes and ignoring natural warm skin drift.
+- Fixed the workspace subtype ping-pong reset bug in `components/AssessmentWorkspace.jsx` by debouncing on `scan.kind`, tightened camera scanning to `500ms` (with immediate trigger on large backlit screen glare and `10s` repeat proof cooldown), and recorded `mobile_phone` proof photos.
+- Added `MOBILE_DEVICE_RE` (`iPhone`, `Android`, `Pixel`, `Galaxy`, `Samsung`, `OnePlus`, `Xiaomi`, `Continuity Camera`, `Phone Link`, etc.) in `lib/client/deviceMonitor.js` to catch plugged-in or paired mobile phones as `mobile_phone_device`.
+- Updated `lib/services/assessment.js`, `components/ReviewerRoster.jsx`, and `components/SessionAuditView.jsx` to track `mobileCount`, emit `MOBILE_PHONE_DETECTED` (`"Mobile phone detected"`), render `"Mobile Phone Detected"` on camera proof cards, and display `Mobile Phones` counts in roster & audit views.
+- Expanded `tests/unit/telemetry.test.js`, `tests/unit/assessment.test.js`, and added a 10th Playwright E2E test for dark-mode matte phone detection (`tests/e2e/assessment.spec.js`); verified `npm run lint` (`0` errors), `npm run test:coverage` (`10` files, `37` passed; `81.74%` statements / `80.39%` `cameraMonitor.js`), `npm run build` (`0` warnings), and `npm run test:e2e -- --repeat-each=3` (`30/30` passed).
+
+---
+
+## Prompt 33
+
+> good but for everything its showing face detected
+> check that
+> only if mobile is present then tag
+> else the last soln was good as it was showing tab switch,copy and all
+> improve this fast
+
+**Summary:** Eliminated false-positive mobile/face flags in camera phone detection while keeping real mobile detection, tab-switch, clipboard, noise, and external device proofs accurate:
+- Removed the loose `8x6` fallback inside `inspectCameraFrame` (`lib/client/cameraMonitor.js`) so minor posture shifts or leaning near bright room walls no longer fall back into whole-region object triggers.
+- Tightened `detectMobilePhoneInRichGrid` (`inspectClusterSurroundings`) to exclude warm skin coloration (`cool < -10`), reject uncovered static walls/hair shifts (`similarBaseRatio >= 0.25` and insufficient interior-vs-outer contrast), require compact rectangular geometry (`fillRatio >= 0.6` for glowing screens and `>= 0.72` with `aspect <= 3.5` and sharp `>= 10` perimeter edge gradients for dark matte phones), and require `inCool >= 6 && inLuma >= 195` on dark-bezel static screen checks.
+- Required `2` consecutive `500ms` frames for screen glare and `3` consecutive frames for dark handheld objects in `components/AssessmentWorkspace.jsx` (`requiredFrames` with `15s` cooldown) to prevent single-frame glints from triggering false flags.
+- Added anti-false-positive unit tests in `tests/unit/telemetry.test.js` (warm face sway + leaning away from white wall return `null`) and verified `npm run lint` (`0` errors), `npm run test:coverage` (`10` files, `37` passed; `82.16%` statements / `82.55%` `cameraMonitor.js`), `npm run build` (`0` warnings), and `npm run test:e2e -- --repeat-each=3` (`30/30` passed).
+
+---
+
+## Prompt 34
+
+> use face ,mobile detection models if needed
+> or image ,mobile face detection models
+
+**Summary:** Asked for confirmation under Hard Rule 3, installed `@mediapipe/tasks-vision`, bundled offline WASM & TFLite models locally (`public/mediapipe/wasm/`, `public/models/blaze_face_short_range.tflite`, `public/models/efficientdet_lite0.tflite`), and integrated real ML object & face monitoring:
+- Created `lib/client/visionModels.js` (`createVisionModelScanner`, `evaluateMlCameraSignals`, `extractFaceBoxes`, `extractPhoneDetections`) running MediaPipe `FaceDetector` and `ObjectDetector` (`"cell phone"`, `"person"`) offline on the client (`CPU` delegate, `IMAGE` mode per scanned frame) without breaking SSR or headless tests.
+- Updated `lib/client/cameraMonitor.js` (`buildFaceCellMask`, `detectMobilePhoneInRichGrid`, `inspectCameraFrame`) so detected ML face boxes mask out CV glare checks and skip dark-object fallback once real faces are active (`ObjectDetector` directly classifies `"cell phone"` while keeping synthetic canvas E2E compatibility).
+- Added `"face_violation"` telemetry event support across `lib/services/constants.js`, `lib/services/validation.js`, `lib/services/assessment.js` (`faceIssueCount`, `FACE_VIOLATION` flag, `multiple_faces` & `face_absent` proof labels), `components/AssessmentWorkspace.jsx`, `components/ReviewerRoster.jsx`, and `components/SessionAuditView.jsx`, and ignored vendored Emscripten glue in `eslint.config.mjs`.
+- Added unit tests (`tests/unit/telemetry.test.js`, `tests/unit/validation.test.js`, `tests/unit/assessment.test.js`) and an 11th Playwright E2E spec confirming local `.wasm` & `.tflite` assets load `200 OK` without page errors (`npm run lint`: `0` errors; `npm run test:coverage`: `10` files, `37` passed, `82.65%` statements; `npm run build`: `0` warnings; `npm run test:e2e -- --repeat-each=3`: `33/33` passed).

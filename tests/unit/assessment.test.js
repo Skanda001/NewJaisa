@@ -179,6 +179,7 @@ describe("Assessment timing, status, and telemetry flags", () => {
     expect(withProofs.summary.blurCount).toBe(1);
     expect(withProofs.summary.cameraIssueCount).toBe(1);
     expect(withProofs.summary.externalDeviceCount).toBe(1);
+    expect(withProofs.summary.mobileCount).toBe(0);
     expect(withProofs.summary.violationProofCount).toBe(3);
     expect(withProofs.summary.flaggedEventCount).toBe(3);
     expect(withProofs.violationProofs).toHaveLength(3);
@@ -187,6 +188,76 @@ describe("Assessment timing, status, and telemetry flags", () => {
     expect(withProofs.summary.flags.map((f) => f.code)).toEqual([
       "CAMERA_BLOCKED",
       "EXTERNAL_DEVICE",
+    ]);
+
+    const withMobile = analyzeSessionTelemetry(baseSession, [
+      {
+        id: 1,
+        seq: 1,
+        type: "external_device",
+        client_ts: 4000,
+        payload: JSON.stringify({
+          subtype: "mobile_phone_detected",
+          label: "Mobile Phone Detected",
+          detail: "Handheld mobile phone detected on camera",
+          deviceKind: "camera_vision",
+        }),
+      },
+      {
+        id: 2,
+        seq: 2,
+        type: "snapshot",
+        client_ts: 4000,
+        payload: JSON.stringify({
+          dataUrl: "data:image/jpeg;base64,/9j/AA==",
+          source: "webcam",
+          violation: true,
+          reason: "mobile_phone",
+          detail: "Handheld mobile phone detected on camera",
+        }),
+      },
+    ]);
+    expect(withMobile.summary.mobileCount).toBe(1);
+    expect(withMobile.summary.externalDeviceCount).toBe(1);
+    expect(withMobile.violationProofs[0].label).toBe("Mobile Phone Detected");
+    expect(withMobile.summary.flags.map((f) => f.code)).toEqual([
+      "MOBILE_PHONE_DETECTED",
+      "EXTERNAL_DEVICE",
+    ]);
+
+    const withFaceAlerts = analyzeSessionTelemetry(baseSession, [
+      {
+        id: 1,
+        seq: 1,
+        type: "face_violation",
+        client_ts: 4000,
+        payload: JSON.stringify({
+          subtype: "multiple_faces",
+          label: "Multiple Faces Detected",
+          detail: "2 faces visible in camera view",
+          count: 2,
+        }),
+      },
+      {
+        id: 2,
+        seq: 2,
+        type: "snapshot",
+        client_ts: 4000,
+        payload: JSON.stringify({
+          dataUrl: "data:image/jpeg;base64,/9j/AA==",
+          source: "webcam",
+          violation: true,
+          reason: "multiple_faces",
+          detail: "2 faces visible in camera view",
+        }),
+      },
+    ]);
+    expect(withFaceAlerts.summary.faceIssueCount).toBe(1);
+    expect(withFaceAlerts.violationProofs[0].label).toBe(
+      "Multiple Faces Detected"
+    );
+    expect(withFaceAlerts.summary.flags.map((f) => f.code)).toEqual([
+      "FACE_VIOLATION",
     ]);
   });
 

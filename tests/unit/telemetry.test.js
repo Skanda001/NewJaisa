@@ -8,6 +8,8 @@ import {
   analyzeFrameLuminance,
   captureProofSnapshot,
   computeFrameGrid,
+  computeRichFrameGrid,
+  detectMobilePhoneInRichGrid,
   evaluateCameraGridAnomaly,
   probeVideoFrameBlocked,
   requestCameraAndMicStream,
@@ -25,6 +27,12 @@ import {
   extractDropLength,
   extractPasteLength,
 } from "@/lib/client/clipboard.js";
+import {
+  createVisionModelScanner,
+  evaluateMlCameraSignals,
+  extractFaceBoxes,
+  extractPhoneDetections,
+} from "@/lib/client/visionModels.js";
 import { createEventQueue, selectNextBatch } from "@/lib/client/eventQueue.js";
 import { createFocusTracker } from "@/lib/client/focusTracker.js";
 import { getAwayState } from "@/lib/client/storage.js";
@@ -380,6 +388,260 @@ describe("Client telemetry modules", () => {
     const syntheticRgba = new Uint8ClampedArray(160 * 120 * 4).fill(90);
     const gridOut = computeFrameGrid(syntheticRgba, 160, 120);
     expect(gridOut).toHaveLength(48);
+
+    // 16x12 multi-cue detector catches glowing screens, dark-mode handheld phones,
+    // and dark-bezel backlit phones while ignoring warm calm skin drift.
+    const richBase = new Array(192).fill(null).map(() => ({
+      luma: 120,
+      cool: -2,
+      edgeX: 2,
+      edgeY: 2,
+      edge: 2,
+    }));
+
+    const calmWarmSkin = richBase.map((c, idx) => {
+      const r = Math.floor(idx / 16);
+      const col = idx % 16;
+      if (r >= 2 && r <= 7 && col >= 5 && col <= 10) {
+        return { luma: 150, cool: -24, edgeX: 12, edgeY: 12, edge: 12 };
+      }
+      return c;
+    });
+    expect(
+      detectMobilePhoneInRichGrid(calmWarmSkin, richBase, { isBlocked: false })
+        .kind
+    ).toBeNull();
+
+    // Moving head away from an already-white wall or swaying hair must not trigger phone glare or dark phone.
+    const whiteWallBase = richBase.map((c, idx) => {
+      const col = idx % 16;
+      return col >= 9
+        ? { luma: 198, cool: 0, edgeX: 3, edgeY: 3, edge: 3 }
+        : { luma: 40, cool: 0, edgeX: 4, edgeY: 4, edge: 4 };
+    });
+    const headSwayedLeft = whiteWallBase.map((c, idx) => {
+      const col = idx % 16;
+      return col >= 7
+        ? { luma: 198, cool: 0, edgeX: 3, edgeY: 3, edge: 3 }
+        : c;
+    });
+    expect(
+      detectMobilePhoneInRichGrid(headSwayedLeft, whiteWallBase, {
+        isBlocked: false,
+      }).kind
+    ).toBeNull();
+
+    const litPhoneGrid = richBase.map((c, idx) => {
+      const r = Math.floor(idx / 16);
+      const col = idx % 16;
+      if (r >= 4 && r <= 7 && col >= 6 && col <= 8) {
+        return { luma: 215, cool: 12, edgeX: 18, edgeY: 16, edge: 17 };
+      }
+      return c;
+    });
+    expect(
+      detectMobilePhoneInRichGrid(litPhoneGrid, richBase, { isBlocked: false })
+    ).toMatchObject({
+      kind: "external_device",
+      subtype: "phone_screen_glare",
+      requiredFrames: 2,
+    });
+
+    const darkPhoneGrid = richBase.map((c, idx) => {
+      const r = Math.floor(idx / 16);
+      const col = idx % 16;
+      if (r >= 4 && r <= 8 && col >= 6 && col <= 8) {
+        return { luma: 22, cool: 4, edgeX: 16, edgeY: 18, edge: 17 };
+      }
+      return c;
+    });
+    expect(
+      detectMobilePhoneInRichGrid(darkPhoneGrid, richBase, { isBlocked: false })
+    ).toMatchObject({
+      kind: "external_device",
+      subtype: "mobile_phone_detected",
+    });
+
+    // Self-framed backlit rectangular screen against dark room/jacket bezel even on existing baseline.
+    const framedRgba = new Uint8ClampedArray(160 * 120 * 4);
+    for (let y = 0; y < 120; y++) {
+      for (let x = 0; x < 160; x++) {
+        const idx = (y * 160 + x) * 4;
+        const inPhone = x >= 60 && x < 100 && y >= 30 && y < 80;
+        framedRgba[idx] = inPhone ? 210 : 35;
+        framedRgba[idx + 1] = inPhone ? 220 : 35;
+        framedRgba[idx + 2] = inPhone ? 235 : 40;
+        framedRgba[idx + 3] = 255;
+      }
+    }
+    const framedGrid = computeRichFrameGrid(framedRgba, 160, 120);
+    expect(framedGrid).toHaveLength(192);
+    expect(
+      detectMobilePhoneInRichGrid(framedGrid, framedGrid, { isBlocked: false })
+    ).toMatchObject({
+      kind: "external_device",
+      subtype: "phone_screen_glare",
+    });
+
+    // ML face & mobile phone rules: single face -> clean; >1 face or missing face after appearing -> violation;
+    // ObjectDetector "cell phone" -> ML mobile flag; active ML + face mask suppresses dark-body CV false triggers.
+    const singleFaceRes = {
+      detections: [
+        {
+          categories: [{ score: 0.92 }],
+          boundingBox: { originX: 90, originY: 40, width: 120, height: 140 },
+        },
+      ],
+    };
+    expect(extractFaceBoxes(singleFaceRes)).toHaveLength(1);
+    const singleMl = evaluateMlCameraSignals({
+      faceResult: singleFaceRes,
+      objectResult: {
+        detections: [
+          { categories: [{ categoryName: "person", score: 0.95 }] },
+        ],
+      },
+      hasSeenFace: false,
+    });
+    expect(singleMl.nextHasSeenFace).toBe(true);
+    expect(singleMl.faceFinding).toBeNull();
+    expect(singleMl.phoneFinding).toBeNull();
+
+    // Missing face before appearing is clean (fake camera), but missing after appearing triggers face_absent.
+    expect(
+      evaluateMlCameraSignals({
+        faceResult: { detections: [] },
+        objectResult: null,
+        hasSeenFace: false,
+      }).faceFinding
+    ).toBeNull();
+    expect(
+      evaluateMlCameraSignals({
+        faceResult: { detections: [] },
+        objectResult: null,
+        hasSeenFace: true,
+      }).faceFinding
+    ).toMatchObject({
+      kind: "face_violation",
+      subtype: "face_absent",
+      requiredFrames: 4,
+    });
+
+    // Multiple faces detected triggers multiple_faces.
+    expect(
+      evaluateMlCameraSignals({
+        faceResult: {
+          detections: [
+            {
+              categories: [{ score: 0.9 }],
+              boundingBox: { originX: 30, originY: 30, width: 70, height: 80 },
+            },
+            {
+              categories: [{ score: 0.85 }],
+              boundingBox: { originX: 180, originY: 30, width: 70, height: 80 },
+            },
+          ],
+        },
+        hasSeenFace: true,
+      }).faceFinding
+    ).toMatchObject({
+      kind: "face_violation",
+      subtype: "multiple_faces",
+      count: 2,
+    });
+
+    // COCO ObjectDetector "cell phone" triggers high-confidence ML phone detection.
+    const mlPhones = extractPhoneDetections({
+      detections: [
+        {
+          categories: [{ categoryName: "cell phone", score: 0.78 }],
+          boundingBox: { originX: 100, originY: 100, width: 60, height: 100 },
+        },
+      ],
+    });
+    expect(mlPhones).toHaveLength(1);
+    expect(
+      evaluateMlCameraSignals({
+        faceResult: singleFaceRes,
+        objectResult: {
+          detections: [
+            {
+              categories: [{ categoryName: "cell phone", score: 0.78 }],
+              boundingBox: { originX: 100, originY: 100, width: 60, height: 100 },
+            },
+          ],
+        },
+        hasSeenFace: true,
+      }).phoneFinding
+    ).toMatchObject({
+      kind: "external_device",
+      subtype: "mobile_phone_detected",
+      label: "Mobile Phone Detected (ML)",
+      requiredFrames: 1,
+    });
+
+    // When ML is active with a detected face, dark-body CV fallback is suppressed completely.
+    expect(
+      detectMobilePhoneInRichGrid(darkPhoneGrid, richBase, { isBlocked: false }, {
+        mlActive: true,
+        hasSeenFace: true,
+        faceBoxes: singleMl.faceBoxes,
+        frameWidth: 320,
+        frameHeight: 240,
+      }).kind
+    ).toBeNull();
+
+    // Lifecycle test for createVisionModelScanner (init, scanFrame, dispose, and graceful failure fallback).
+    const closeFace = vi.fn();
+    const closeObj = vi.fn();
+    const scanner = createVisionModelScanner({
+      doc: {
+        createElement: () => ({
+          width: 0,
+          height: 0,
+          getContext: () => ({ drawImage: vi.fn() }),
+        }),
+      },
+      loadVisionModule: async () => ({
+        FilesetResolver: { forVisionTasks: async () => ({ wasm: true }) },
+        FaceDetector: {
+          createFromOptions: async () => ({
+            detect: () => singleFaceRes,
+            close: closeFace,
+          }),
+        },
+        ObjectDetector: {
+          createFromOptions: async () => ({
+            detect: () => ({
+              detections: [
+                {
+                  categories: [{ categoryName: "cell phone", score: 0.88 }],
+                  boundingBox: { originX: 20, originY: 20, width: 60, height: 100 },
+                },
+              ],
+            }),
+            close: closeObj,
+          }),
+        },
+      }),
+    });
+
+    expect(await scanner.init()).toBe(true);
+    const frameRes = scanner.scanFrame({
+      videoWidth: 320,
+      videoHeight: 240,
+      readyState: 4,
+    });
+    expect(frameRes.mlActive).toBe(true);
+    expect(frameRes.faceCount).toBe(1);
+    expect(frameRes.phoneFinding?.subtype).toBe("mobile_phone_detected");
+    scanner.dispose();
+    expect(closeFace).toHaveBeenCalledTimes(1);
+    expect(closeObj).toHaveBeenCalledTimes(1);
+
+    const failScanner = createVisionModelScanner({ doc: null });
+    expect(await failScanner.init()).toBe(false);
+    expect(failScanner.getStatus().failed).toBe(true);
   });
 
   it("UC-02: audioMonitor ignores quiet room baseline and logs sustained background noise with cooldown", () => {
@@ -534,10 +796,12 @@ describe("Client telemetry modules", () => {
       { deviceId: "f1", kind: "videoinput", label: "Fake Video Capture" },
       { deviceId: "cam-1", kind: "videoinput", label: "Integrated Webcam" },
       { deviceId: "cam-2", kind: "videoinput", label: "OBS Virtual Camera" },
+      { deviceId: "mob-1", kind: "videoinput", label: "iPhone Continuity Camera" },
       { deviceId: "aud-1", kind: "audiooutput", label: "AirPods Pro (Bluetooth)" },
     ]);
     expect(classified.map((c) => c.subtype)).toEqual([
       "virtual_driver",
+      "mobile_phone_device",
       "external_peripheral",
       "multiple_cameras",
     ]);

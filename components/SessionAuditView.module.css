@@ -446,3 +446,58 @@
   font-size: 0.78rem;
   font-weight: 700;
 }
+
+.codeHeaderRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  margin-bottom: 0.75rem;
+}
+
+.codeHeaderRow .cardTitle {
+  margin-bottom: 0;
+}
+
+.testSummaryBadge,
+.testSummaryNone {
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.testSummaryPass {
+  background: var(--success-bg);
+  color: var(--success);
+  border: 1px solid var(--success-border);
+}
+
+.testSummaryFail {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border: 1px solid var(--danger-border);
+}
+
+.testSummaryNone {
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+
+.assignedQuestionBox {
+  margin-bottom: 0.8rem;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-muted);
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+.assignedQuestionBox strong {
+  color: var(--text);
+  display: block;
+  margin-bottom: 0.2rem;
+}

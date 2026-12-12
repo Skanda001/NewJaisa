@@ -1,6 +1,6 @@
 # TestX — Proctored Technical Assessment Web App
 
-A timed, single-question proctored coding assessment platform built with **Next.js (App Router)**, **React**, **SQLite (`better-sqlite3`)**, **Vitest**, and **Playwright**.
+A timed, multi-problem LeetCode-style proctored coding assessment platform with isolated test-case execution, built with **Next.js (App Router)**, **React**, **SQLite (`better-sqlite3`)**, **Vitest**, and **Playwright**.
 
 ---
 
@@ -68,7 +68,7 @@ npm run dev
 
 ```mermaid
 flowchart LR
-  C["Candidate Browser (/ and /assessment)"] -->|"getUserMedia + AudioContext + Hidden Camera"| CL["lib/client (clock, focus, audio, cameraMonitor, submit)"]
+  C["Candidate Browser (/ and /assessment)"] -->|"getUserMedia + AudioContext + Hidden Camera"| CL["lib/client (clock, focus, audio, cameraMonitor, codeRunner, submit)"]
   CL -->|"Bearer Token JSON APIs"| API["app/api/sessions/*"]
   R["Reviewer Browser (/reviewer*)"] -->|"HTTP Basic Auth"| PX["proxy.js"]
   PX -->|"Authorized"| RP["Reviewer Pages & APIs"]
@@ -87,10 +87,10 @@ All scripts avoid inline environment variables so they run identically on Window
 | Command | Purpose | Verified Result |
 | --- | --- | --- |
 | `npm run lint` | Run ESLint (`eslint-config-next`) | Passed (`0` errors, `0` warnings) |
-| `npm run test` | Run Vitest unit & integration suites (`tests/unit`, `tests/integration`) | `9` files, `34` tests passed |
-| `npm run test:coverage` | Run Vitest with V8 coverage (`@vitest/coverage-v8`) | `9` files, `34` tests passed (`80.33%` statements, `68.91%` branches, `80.88%` functions) |
+| `npm run test` | Run Vitest unit & integration suites (`tests/unit`, `tests/integration`) | `10` files, `37` tests passed |
+| `npm run test:coverage` | Run Vitest with V8 coverage (`@vitest/coverage-v8`) | `10` files, `37` tests passed (`82.65%` statements, `70.27%` branches, `82.37%` functions) |
 | `npm run build` | Production build (all DB-backed pages/GET APIs marked `ƒ Dynamic`) | Compiled cleanly (`0` warnings) |
-| `npm run test:e2e` | Run Playwright E2E suite against 2 production servers (`900s` & `6s` duration) | `8 passed` (`24 passed` across `--repeat-each=3`) |
+| `npm run test:e2e` | Run Playwright E2E suite against 2 production servers (`900s` & `6s` duration) | `11 passed` (`33 passed` across `--repeat-each=3`) |
 
 ---
 
@@ -99,11 +99,12 @@ All scripts avoid inline environment variables so they run identically on Window
 - **One attempt per normalized email:** Repeat starts with the same email return `409 Conflict` so candidates cannot reset the authoritative server clock.
 - **Any non-empty Basic Auth username:** `proxy.js` and reviewer API routes accept any non-empty username paired with `REVIEWER_PASSWORD` using constant-time SHA-256 digest comparison.
 - **Silent violation-proof camera & background audio monitoring:** Onboarding verifies camera access (`navigator.mediaDevices.getUserMedia({ video: true, audio: true })` with video-only fallback when no mic exists) before starting the server timer. During `/assessment`, an offscreen hidden `<video>` decodes camera frames without showing any video preview or images to the candidate, capturing timestamped JPEG proof frames only when violations trigger (`integrity_blur`, `integrity_focus`, `>100` char paste/drop/copy, `background_noise`, `external_device`, or camera lens blockage/loss) alongside Web Audio `AnalyserNode` RMS/dBFS noise detection (`lib/client/audioMonitor.js`). Playwright E2E uses Chromium's `--use-fake-ui-for-media-stream` and `--use-fake-device-for-media-stream` flags to test the live media pipeline headlessly.
-- **External device, display & phone glare detection:** `lib/client/deviceMonitor.js` checks `screen.isExtended` (`screen.change`), `navigator.mediaDevices.enumerateDevices()` (`devicechange` hot-plug diffing, virtual drivers such as OBS/DroidCam/VB-Cable, multiple cameras, external/Bluetooth/HDMI peripherals), and optional WebUSB/WebHID `connect` events; additionally, `lib/client/cameraMonitor.js` scans the live hidden `<video>` feed every `1s` on an `8x6` spatial luminance grid (`inspectCameraFrame` / `evaluateCameraGridAnomaly`) to detect bright handheld phone/screen glare (`phone_screen_glare`), sustained device/object occlusion (`camera_device_object`), or blocked lenses (`camera_blocked`), emitting `external_device` flags paired with silent `320x240` proof photos visible immediately in the `/reviewer` roster and `/reviewer/sessions/[id]`.
+- **External device, display & ML face/mobile phone detection:** `lib/client/deviceMonitor.js` checks `screen.isExtended` (`screen.change`), `navigator.mediaDevices.enumerateDevices()` (`devicechange` hot-plug diffing, virtual drivers, mobile companion names such as iPhone/Android/Galaxy/Pixel/Continuity Camera, multiple cameras, external/Bluetooth/HDMI peripherals), and optional WebUSB/WebHID `connect` events; additionally, with user approval beyond the initial package baseline, `lib/client/visionModels.js` runs `@mediapipe/tasks-vision` locally from `public/mediapipe/wasm/` and `public/models/` (`blaze_face_short_range.tflite` FaceDetector + `efficientdet_lite0.tflite` ObjectDetector) alongside `lib/client/cameraMonitor.js` every `500ms`. When real faces are detected, face bounding boxes are masked cleanly so normal head motion never fires phone alerts, `ObjectDetector` directly classifies `"cell phone"` objects, `FaceDetector` flags `multiple_faces` (`>= 2`) or sustained `face_absent` after appearing, and `detectMobilePhoneInRichGrid` catches backlit screen glare / blocked lenses with `320x240` proof photos surfaced immediately in `/reviewer` and `/reviewer/sessions/[id]`.
 - **Copy/cut/paste telemetry:** Tracks `clipboard_copy` (`copy`/`cut`) and `clipboard_paste` (`paste`/`drop`) character lengths without capturing clipboard contents.
 - **Separate per-session log files:** In addition to SQLite (`sessions` + `events`), every session writes an isolated append-only `.jsonl` log (`data/<dbBase>-logs/<sessionId>.jsonl`) downloadable via `GET /api/reviewer/sessions/:id/log`.
 - **Single-tab Web Lock in queued mode:** `acquireWorkspaceLock` requests an exclusive lock in queued mode and releases it on effect cleanup so React StrictMode double mounts in development never self-block, while concurrent second tabs remain blocked and idle.
 - **Client clock tamper resistance:** Countdown display and event `client_ts` stamps derive from `serverNow + (performance.now() - anchor)` and re-sync on visibility/API responses, rather than trusting `Date.now()`.
+- **Random multi-problem bank & sandboxed test runner:** Each attempt randomly assigns one of 5 coding problems (`lib/services/questions.js`) persisted via `sessions.question_id` across refreshes. Per user direction to support LeetCode-style verification (superseding the initial brief's single-question / no-execution rule), clicking **Run Tests** evaluates candidate JavaScript client-side inside an ephemeral opaque-origin `<iframe sandbox="allow-scripts">` (`lib/client/codeRunner.js`, `1500ms` infinite-loop timeout, zero access to parent DOM or `localStorage`), never executing untrusted code on Node.js.
 
 ---
 

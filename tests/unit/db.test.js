@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import Database from "better-sqlite3";
 import { closeDb, getDb } from "@/lib/db/index.js";
 import {
   createSession,
@@ -141,5 +142,43 @@ describe("SQLite database layer", () => {
         )
         .run("missing-session", "e1", 1, "integrity_blur", 1000, 1000, "{}")
     ).toThrow();
+  });
+
+  it("UC-01: safely migrates legacy sessions tables missing question_id and test_summary", () => {
+    const dbPath = createTempDbPath();
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    const legacy = new Database(dbPath);
+    legacy.exec(`
+      CREATE TABLE sessions (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        email TEXT NOT NULL UNIQUE,
+        token_hash TEXT NOT NULL UNIQUE,
+        consented_at INTEGER NOT NULL,
+        started_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        submitted_at INTEGER,
+        code TEXT NOT NULL DEFAULT '',
+        late INTEGER NOT NULL DEFAULT 0,
+        score INTEGER
+      );
+    `);
+    legacy
+      .prepare(
+        "INSERT INTO sessions (id, name, email, token_hash, consented_at, started_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+      )
+      .run("legacy-1", "Legacy User", "legacy@example.com", "h1", 100, 100, 900);
+    legacy.close();
+
+    process.env.DATABASE_PATH = dbPath;
+    const migratedDb = getDb();
+    const cols = migratedDb
+      .prepare("PRAGMA table_info(sessions)")
+      .all()
+      .map((c) => c.name);
+    expect(cols).toContain("question_id");
+    expect(cols).toContain("test_summary");
+    const row = findSessionByEmail("legacy@example.com");
+    expect(row?.question_id).toBe("first-unique-char");
   });
 });

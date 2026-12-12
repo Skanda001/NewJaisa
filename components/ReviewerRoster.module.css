@@ -249,6 +249,12 @@
   margin-top: 0.2rem;
 }
 
+.questionMeta {
+  font-size: 0.78rem;
+  color: var(--primary-bright);
+  margin-top: 0.22rem;
+}
+
 .reportMetrics {
   display: flex;
   flex-wrap: wrap;

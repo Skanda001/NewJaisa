@@ -21,7 +21,7 @@
 .editorArea {
   display: flex;
   position: relative;
-  height: 430px;
+  height: 495px;
   background: var(--code-bg);
 }
 

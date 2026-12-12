@@ -18,11 +18,11 @@
 .topbar {
   background: color-mix(in srgb, var(--surface) 92%, transparent);
   border-bottom: 1px solid var(--border);
-  padding: 0.85rem 1.5rem;
+  padding: 0.8rem 1.5rem;
 }
 
 .topbarInner {
-  max-width: 1200px;
+  max-width: 1380px;
   margin: 0 auto;
   display: flex;
   flex-wrap: wrap;
@@ -162,34 +162,12 @@
 .main {
   flex: 1;
   width: 100%;
-  max-width: 1200px;
+  max-width: 1380px;
   margin: 0 auto;
-  padding: 1.5rem;
+  padding: 1.25rem 1.5rem 1.75rem;
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
-}
-
-.questionCard {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 1.15rem 1.35rem;
-}
-
-.questionLabel {
-  font-size: 0.75rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--primary-bright);
-  margin-bottom: 0.35rem;
-}
-
-.questionText {
-  font-size: 1rem;
-  font-weight: 500;
-  color: var(--text);
+  gap: 1rem;
 }
 
 .alert {
@@ -199,6 +177,351 @@
   border: 1px solid var(--danger-border);
   color: var(--danger);
   font-size: 0.9rem;
+}
+
+.workspaceSplit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr);
+  gap: 1.15rem;
+  align-items: stretch;
+  min-height: 560px;
+}
+
+.problemPane {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.paneTabs {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.5rem 0.85rem;
+  background: var(--surface-muted);
+  border-bottom: 1px solid var(--border);
+}
+
+.paneTab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.38rem 0.8rem;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.paneTab:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.paneTabActive {
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+.tabScoreBadge {
+  padding: 0.08rem 0.42rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.tabScorePass {
+  background: var(--success-bg);
+  color: var(--success);
+  border: 1px solid var(--success-border);
+}
+
+.tabScoreFail {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border: 1px solid var(--danger-border);
+}
+
+.paneBody {
+  padding: 1.15rem 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.95rem;
+  overflow-y: auto;
+  max-height: 600px;
+}
+
+.problemHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.problemTitle {
+  font-size: 1.2rem;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.difficultyBadge {
+  padding: 0.18rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.difficultyEasy {
+  background: var(--success-bg);
+  color: var(--success);
+  border: 1px solid var(--success-border);
+}
+
+.difficultyMedium {
+  background: var(--warning-bg);
+  color: var(--warning);
+  border: 1px solid var(--warning-border);
+}
+
+.questionText {
+  font-size: 0.96rem;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.55;
+}
+
+.questionDesc {
+  font-size: 0.9rem;
+  color: var(--text-muted);
+  line-height: 1.55;
+}
+
+.examplesList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.exampleBox,
+.constraintsBox {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 0.75rem 0.9rem;
+}
+
+.exampleHeading {
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--primary-bright);
+  margin-bottom: 0.35rem;
+}
+
+.examplePre {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  color: var(--text);
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
+
+.constraintsList {
+  margin-left: 1.1rem;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.constraintsList li + li {
+  margin-top: 0.2rem;
+}
+
+.verdictBanner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0.72rem 0.95rem;
+  border-radius: 8px;
+  font-size: 0.9rem;
+}
+
+.verdictPass {
+  background: var(--success-bg);
+  border: 1px solid var(--success-border);
+  color: var(--success);
+}
+
+.verdictFail {
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger);
+}
+
+.errorTrace {
+  padding: 0.75rem;
+  border-radius: 8px;
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger);
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  white-space: pre-wrap;
+}
+
+.caseTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.caseTab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.34rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-muted);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.caseTabActive {
+  color: var(--text);
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.caseDotPass,
+.caseDotFail {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.caseDotPass {
+  background: var(--success);
+}
+
+.caseDotFail {
+  background: var(--danger);
+}
+
+.caseDetail {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+
+.ioBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.ioLabel {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.ioPre {
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--code-bg);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  white-space: pre-wrap;
+}
+
+.ioPrePass {
+  border-color: var(--success-border);
+}
+
+.ioPreFail {
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.hiddenCaseBox {
+  padding: 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-muted);
+  font-size: 0.86rem;
+  color: var(--text-muted);
+}
+
+.hiddenCaseBox strong {
+  color: var(--text);
+  display: block;
+  margin-bottom: 0.25rem;
+}
+
+.caseHint {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.editorPane {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.editorFooter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.65rem 0.9rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.runnerStatus {
+  font-size: 0.83rem;
+  color: var(--text-muted);
+}
+
+.runTestsBtn {
+  padding: 0.48rem 1.05rem;
+  border: 1px solid var(--primary-border);
+  border-radius: 8px;
+  background: var(--primary-soft);
+  color: var(--primary-bright);
+  font-weight: 700;
+  font-size: 0.86rem;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.runTestsBtn:hover:not(:disabled) {
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.runTestsBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .centerCard {
@@ -236,4 +559,10 @@
 .secondaryLink:hover {
   background: var(--primary-hover);
   text-decoration: none;
+}
+
+@media (max-width: 960px) {
+  .workspaceSplit {
+    grid-template-columns: 1fr;
+  }
 }

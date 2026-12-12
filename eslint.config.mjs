@@ -12,6 +12,7 @@ const eslintConfig = defineConfig([
     "coverage/**",
     "playwright-report/**",
     "test-results/**",
+    "public/mediapipe/**",
     "next-env.d.ts",
   ]),
 ]);

@@ -129,6 +129,12 @@ export default function ReviewerRoster({ sessions = [] }) {
                                 ).toLocaleString()}`
                               : ""}
                           </div>
+                          {session.question && (
+                            <div className={styles.questionMeta}>
+                              Problem: <strong>{session.question.title}</strong>{" "}
+                              ({session.question.difficulty})
+                            </div>
+                          )}
                         </td>
                         <td>
                           <span
@@ -145,6 +151,12 @@ export default function ReviewerRoster({ sessions = [] }) {
                         <td>
                           <div className={styles.reportMetrics}>
                             <span className={styles.metricPill}>
+                              Tests:{" "}
+                              {session.testSummary
+                                ? `${session.testSummary.passedCount}/${session.testSummary.totalCount}`
+                                : "Not run"}
+                            </span>
+                            <span className={styles.metricPill}>
                               Blurs: {summary.blurCount}
                             </span>
                             <span className={styles.metricPill}>
@@ -158,6 +170,12 @@ export default function ReviewerRoster({ sessions = [] }) {
                             </span>
                             <span className={styles.metricPill}>
                               Devices: {summary.externalDeviceCount ?? 0}
+                            </span>
+                            <span className={styles.metricPill}>
+                              Mobile Phones: {summary.mobileCount ?? 0}
+                            </span>
+                            <span className={styles.metricPill}>
+                              Face Alerts: {summary.faceIssueCount ?? 0}
                             </span>
                             <span className={styles.metricPill}>
                               Proof Pics: {summary.violationProofCount ?? 0}
@@ -258,6 +276,19 @@ export default function ReviewerRoster({ sessions = [] }) {
                               <div>
                                 <strong>Integrity Report Details</strong>
                                 <ul className={styles.summaryList}>
+                                  {session.question && (
+                                    <li>
+                                      Assigned Problem:{" "}
+                                      {session.question.title} (
+                                      {session.question.difficulty})
+                                    </li>
+                                  )}
+                                  <li>
+                                    Test Cases:{" "}
+                                    {session.testSummary
+                                      ? `${session.testSummary.verdict} (${session.testSummary.passedCount}/${session.testSummary.totalCount} passed)`
+                                      : "Not run"}
+                                  </li>
                                   <li>
                                     Tab / Window Switches: {summary.blurCount}
                                   </li>
@@ -274,11 +305,13 @@ export default function ReviewerRoster({ sessions = [] }) {
                                   </li>
                                   <li>
                                     External Devices / Displays:{" "}
-                                    {summary.externalDeviceCount ?? 0}
+                                    {summary.externalDeviceCount ?? 0} (Mobile Phones:{" "}
+                                    {summary.mobileCount ?? 0})
                                   </li>
                                   <li>
                                     Camera Obstructions / Losses:{" "}
-                                    {summary.cameraIssueCount ?? 0}
+                                    {summary.cameraIssueCount ?? 0} • Face Alerts:{" "}
+                                    {summary.faceIssueCount ?? 0}
                                   </li>
                                   <li>
                                     Violation Proof Photos:{" "}

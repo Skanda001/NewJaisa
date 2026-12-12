@@ -82,6 +82,8 @@ describe("API Route Integration Tests", () => {
     const started = await startRes.json();
     expect(started.sessionId).toBeTruthy();
     expect(started.token).toBeTruthy();
+    expect(started.questionId).toBeTruthy();
+    expect(started.questionData?.testCases?.length).toBeGreaterThanOrEqual(5);
     expect(started.serverNow).toBe(BASE_TIME);
     expect(started.expiresAt).toBe(BASE_TIME + 900_000);
 
@@ -572,5 +574,41 @@ describe("API Route Integration Tests", () => {
     expect(log2Text).toContain(s2.sessionId);
     expect(log2Text).not.toContain("s1-copy");
     expect(log2Text).not.toContain(s1.sessionId);
+
+    // Submitting with testSummary persists verified test results for reviewer detail.
+    const subRes = await submitRoute(
+      makeJsonRequest(
+        "http://localhost/api/sessions/submit",
+        "POST",
+        {
+          code: "function solved() { return true; }",
+          testSummary: {
+            passedCount: 5,
+            totalCount: 5,
+            verdict: "Accepted",
+            runtimeMs: 4,
+          },
+        },
+        { Authorization: `Bearer ${s1.token}` }
+      )
+    );
+    expect(subRes.status).toBe(200);
+
+    const detailAfterSub = await (
+      await reviewerSessionDetailRoute(
+        new Request(`http://localhost/api/reviewer/sessions/${s1.sessionId}`, {
+          headers: {
+            Authorization: basicAuthHeader(process.env.REVIEWER_PASSWORD),
+          },
+        }),
+        { params: Promise.resolve({ id: s1.sessionId }) }
+      )
+    ).json();
+    expect(detailAfterSub.session.question.id).toBe(s1.questionId);
+    expect(detailAfterSub.session.testSummary).toMatchObject({
+      passedCount: 5,
+      totalCount: 5,
+      verdict: "Accepted",
+    });
   });
 });

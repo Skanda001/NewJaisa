@@ -195,6 +195,25 @@ describe("Validation rules", () => {
       deviceKind: "display",
     });
 
+    const validFaceViolation = validateTelemetryEvent({
+      clientEventId: "evt-10",
+      seq: 10,
+      type: "face_violation",
+      clientTs: 2400,
+      payload: {
+        subtype: "multiple_faces",
+        label: "Multiple Faces Detected",
+        detail: "2 faces visible in camera view",
+        count: 2,
+      },
+    });
+    expect(validFaceViolation.valid).toBe(true);
+    expect(validFaceViolation.event.payload).toMatchObject({
+      subtype: "multiple_faces",
+      label: "Multiple Faces Detected",
+      count: 2,
+    });
+
     expect(validateEventsBatchBody({ events: [] }).valid).toBe(true);
     expect(validateEventsBatchBody({ events: "bad" }).valid).toBe(false);
   });

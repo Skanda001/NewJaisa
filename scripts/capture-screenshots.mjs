@@ -37,6 +37,63 @@ async function waitForServer(url, timeoutMs = 30_000) {
   throw new Error(`Timed out waiting for server at ${url}`);
 }
 
+const SOLUTIONS = {
+  "first-unique-char": [
+    "function firstUniqueChar(s) {",
+    "  const counts = new Map();",
+    "  for (const ch of s) {",
+    "    counts.set(ch, (counts.get(ch) || 0) + 1);",
+    "  }",
+    "  for (const ch of s) {",
+    "    if (counts.get(ch) === 1) {",
+    "      return ch;",
+    "    }",
+    "  }",
+    "  return null;",
+    "}",
+  ].join("\n"),
+  "two-sum": [
+    "function twoSum(nums, target) {",
+    "  const seen = new Map();",
+    "  for (let i = 0; i < nums.length; i++) {",
+    "    const need = target - nums[i];",
+    "    if (seen.has(need)) return [seen.get(need), i];",
+    "    seen.set(nums[i], i);",
+    "  }",
+    "  return [];",
+    "}",
+  ].join("\n"),
+  "valid-palindrome": [
+    "function isPalindrome(s) {",
+    '  const clean = s.toLowerCase().replace(/[^a-z0-9]/g, "");',
+    '  return clean === clean.split("").reverse().join("");',
+    "}",
+  ].join("\n"),
+  "valid-anagram": [
+    "function isAnagram(s, t) {",
+    "  if (s.length !== t.length) return false;",
+    "  const counts = new Map();",
+    "  for (const ch of s) counts.set(ch, (counts.get(ch) || 0) + 1);",
+    "  for (const ch of t) {",
+    "    const n = (counts.get(ch) || 0) - 1;",
+    "    if (n < 0) return false;",
+    "    counts.set(ch, n);",
+    "  }",
+    "  return true;",
+    "}",
+  ].join("\n"),
+  "max-subarray": [
+    "function maxSubArray(nums) {",
+    "  let best = nums[0], cur = nums[0];",
+    "  for (let i = 1; i < nums.length; i++) {",
+    "    cur = Math.max(nums[i], cur + nums[i]);",
+    "    best = Math.max(best, cur);",
+    "  }",
+    "  return best;",
+    "}",
+  ].join("\n"),
+};
+
 async function main() {
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
   cleanupDb();
@@ -86,7 +143,7 @@ async function main() {
           res.url().includes("/api/sessions/start") && res.status() === 201
       );
       await page.getByRole("button", { name: "Start Assessment" }).click();
-      const { sessionId } = await (await startResp).json();
+      const { sessionId, questionId } = await (await startResp).json();
 
       await page.waitForURL(`${BASE_URL}/assessment`);
       const editor = page.getByLabel("JavaScript code editor");
@@ -98,21 +155,12 @@ async function main() {
         .getByText("Mic", { exact: true })
         .waitFor({ state: "visible" });
 
-      const sampleSolution = [
-        "function firstUniqueChar(s) {",
-        "  const counts = new Map();",
-        "  for (const ch of s) {",
-        "    counts.set(ch, (counts.get(ch) || 0) + 1);",
-        "  }",
-        "  for (const ch of s) {",
-        "    if (counts.get(ch) === 1) {",
-        "      return ch;",
-        "    }",
-        "  }",
-        "  return null;",
-        "}",
-      ].join("\n");
+      const sampleSolution = SOLUTIONS[questionId] ?? SOLUTIONS["first-unique-char"];
       await editor.fill(sampleSolution);
+      await page.getByRole("button", { name: "Run Tests" }).click();
+      await page
+        .getByText("Accepted (5 / 5 passed)")
+        .waitFor({ state: "visible" });
 
       // Record representative telemetry events for audit screenshot.
       await page.evaluate(() => {

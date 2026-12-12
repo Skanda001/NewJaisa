@@ -14,6 +14,7 @@ import {
   stopMediaStream,
 } from "@/lib/client/cameraMonitor.js";
 import { createExternalDeviceMonitor } from "@/lib/client/deviceMonitor.js";
+import { createVisionModelScanner } from "@/lib/client/visionModels.js";
 import {
   buildClipboardPayload,
   extractCopyLength,
@@ -28,6 +29,7 @@ import {
   scheduleDeadlineTimer,
   syncServerClock,
 } from "@/lib/client/clock.js";
+import { runQuestionTestCases } from "@/lib/client/codeRunner.js";
 import { createEventQueue } from "@/lib/client/eventQueue.js";
 import { createFocusTracker } from "@/lib/client/focusTracker.js";
 import { acquireWorkspaceLock } from "@/lib/client/lock.js";
@@ -43,16 +45,13 @@ import {
   setLastCompleted,
 } from "@/lib/client/storage.js";
 import { createSubmitManager } from "@/lib/client/submission.js";
-import {
-  ASSESSMENT_QUESTION,
-  LARGE_PASTE_THRESHOLD,
-  STARTER_CODE,
-} from "@/lib/services/constants.js";
+import { LARGE_PASTE_THRESHOLD, STARTER_CODE } from "@/lib/services/constants.js";
+import { formatTestValue, getQuestionById } from "@/lib/services/questions.js";
 import styles from "./AssessmentWorkspace.module.css";
 
 const FLUSH_INTERVAL_MS = 4_000;
-const CAMERA_CHECK_INTERVAL_MS = 1_000;
-const CAMERA_ISSUE_COOLDOWN_MS = 20_000;
+const CAMERA_CHECK_INTERVAL_MS = 500;
+const CAMERA_ISSUE_COOLDOWN_MS = 15_000;
 
 export default function AssessmentWorkspace() {
   const router = useRouter();
@@ -67,13 +66,19 @@ export default function AssessmentWorkspace() {
   const [micStatus, setMicStatus] = useState("starting"); // starting | active | unavailable
   const [micLevel, setMicLevel] = useState(0);
   const [receipt, setReceipt] = useState(null);
+  const [leftTab, setLeftTab] = useState("description"); // description | tests
+  const [selectedCaseIndex, setSelectedCaseIndex] = useState(0);
+  const [runningTests, setRunningTests] = useState(false);
+  const [testRunResult, setTestRunResult] = useState(null);
 
   const clockRef = useRef(null);
   const codeRef = useRef(code);
+  const testSummaryRef = useRef(null);
   const hiddenVideoRef = useRef(null);
   const streamRef = useRef(null);
   const audioMonitorRef = useRef(null);
   const deviceMonitorRef = useRef(null);
+  const visionScannerRef = useRef(null);
   const deadlineCancelRef = useRef(null);
   const displayTimerRef = useRef(null);
   const queueRef = useRef(null);
@@ -82,7 +87,9 @@ export default function AssessmentWorkspace() {
   const flushTimerRef = useRef(null);
   const cameraCheckTimerRef = useRef(null);
   const lastCameraIssueAtRef = useRef(0);
-  const consecutiveAnomalyRef = useRef({ kind: null, count: 0 });
+  const lastFaceIssueAtRef = useRef(0);
+  const consecutiveAnomalyRef = useRef({ kind: null, subtype: null, count: 0 });
+  const faceAnomalyRef = useRef({ subtype: null, count: 0 });
   const cameraBaselineRef = useRef(null);
 
   useEffect(() => {
@@ -95,6 +102,8 @@ export default function AssessmentWorkspace() {
     audioMonitorRef.current = null;
     deviceMonitorRef.current?.stop();
     deviceMonitorRef.current = null;
+    visionScannerRef.current?.dispose();
+    visionScannerRef.current = null;
     stopMediaStream(streamRef.current);
     streamRef.current = null;
     if (hiddenVideoRef.current) {
@@ -190,7 +199,10 @@ export default function AssessmentWorkspace() {
           startedAt: me.startedAt,
           expiresAt: me.expiresAt,
           serverNow: me.serverNow,
-          question: me.question ?? stored.question ?? ASSESSMENT_QUESTION,
+          questionId: me.questionId ?? stored.questionId,
+          question: me.question ?? stored.question,
+          questionData: me.questionData ?? stored.questionData,
+          starterCode: me.starterCode ?? stored.starterCode,
         };
         setActiveSession(resolvedSession);
         clockRef.current = createServerClock(me.serverNow);
@@ -210,9 +222,11 @@ export default function AssessmentWorkspace() {
         clockRef.current = createServerClock(stored.serverNow ?? Date.now());
       }
 
+      const activeQ =
+        resolvedSession.questionData ?? getQuestionById(resolvedSession.questionId);
       const pending = getPendingSubmission(resolvedSession.sessionId);
       if (pending) {
-        const finalCode = pending.code ?? STARTER_CODE;
+        const finalCode = pending.code ?? activeQ.starterCode ?? STARTER_CODE;
         setCode(finalCode);
         codeRef.current = finalCode;
         setLocked(true);
@@ -227,7 +241,8 @@ export default function AssessmentWorkspace() {
         }
       } else {
         const savedDraft = getDraftCode(resolvedSession.sessionId);
-        const initialCode = savedDraft ?? STARTER_CODE;
+        const initialCode =
+          savedDraft ?? resolvedSession.starterCode ?? activeQ.starterCode ?? STARTER_CODE;
         setCode(initialCode);
         codeRef.current = initialCode;
       }
@@ -349,7 +364,7 @@ export default function AssessmentWorkspace() {
         clock: clockRef.current,
         onExpire: () => {
           updateDisplay();
-          submitManager.initiate(codeRef.current);
+          submitManager.initiate(codeRef.current, testSummaryRef.current);
         },
       });
     }
@@ -447,10 +462,16 @@ export default function AssessmentWorkspace() {
 
       cameraBaselineRef.current = null;
       consecutiveAnomalyRef.current = { kind: null, subtype: null, count: 0 };
+      faceAnomalyRef.current = { subtype: null, count: 0 };
       let warmUpSkipped = false;
+      let scanInFlight = false;
+
+      const visionScanner = createVisionModelScanner();
+      visionScannerRef.current = visionScanner;
+      visionScanner.init().catch(() => {});
 
       cameraCheckTimerRef.current = setInterval(() => {
-        if (cancelled || tracker.getState().stopped) {
+        if (cancelled || tracker.getState().stopped || scanInFlight) {
           return;
         }
         // Skip first warm-up tick unless lens is completely covered so auto-exposure stabilizes.
@@ -458,51 +479,125 @@ export default function AssessmentWorkspace() {
           warmUpSkipped = true;
           return;
         }
-        const scan = inspectCameraFrame(
-          hiddenVideoRef.current,
-          cameraBaselineRef.current
-        );
-        if (!scan.ready) {
-          return;
-        }
-        cameraBaselineRef.current = scan.nextBaseline;
-
-        if (!scan.kind) {
-          consecutiveAnomalyRef.current = { kind: null, count: 0 };
-          return;
-        }
-
-        const prev = consecutiveAnomalyRef.current;
-        const nextCount = prev.subtype === scan.subtype ? prev.count + 1 : 1;
-        consecutiveAnomalyRef.current = {
-          kind: scan.kind,
-          subtype: scan.subtype,
-          count: nextCount,
-        };
-
-        if (
-          nextCount >= 2 &&
-          Date.now() - lastCameraIssueAtRef.current >= CAMERA_ISSUE_COOLDOWN_MS
-        ) {
-          lastCameraIssueAtRef.current = Date.now();
-          consecutiveAnomalyRef.current = { kind: null, subtype: null, count: 0 };
-          const ts = getServerNow(clockRef.current);
-
-          if (scan.kind === "external_device") {
-            queue.enqueue(
-              "external_device",
-              {
-                subtype: scan.subtype,
-                label: scan.label,
-                detail: scan.detail,
-                deviceKind: "camera_vision",
-              },
-              ts
-            );
-            recordViolationProof("external_device", scan.detail, ts);
-          } else {
-            recordViolationProof("camera_blocked", scan.detail, ts);
+        scanInFlight = true;
+        try {
+          const mlScan = visionScanner.scanFrame(hiddenVideoRef.current);
+          const cvScan = inspectCameraFrame(
+            hiddenVideoRef.current,
+            cameraBaselineRef.current,
+            {
+              faceBoxes: mlScan.faceBoxes,
+              mlActive: mlScan.mlActive,
+              hasSeenFace: mlScan.hasSeenFace,
+              frameWidth: mlScan.frameWidth ?? 320,
+              frameHeight: mlScan.frameHeight ?? 240,
+            }
+          );
+          if (!cvScan.ready) {
+            return;
           }
+          cameraBaselineRef.current = cvScan.nextBaseline;
+
+          // 1. Mobile phone & camera blockage alerts (ML ObjectDetector prioritized when confident)
+          const phoneOrCamera =
+            cvScan.kind === "camera_blocked"
+              ? cvScan
+              : mlScan.phoneFinding ?? cvScan;
+
+          if (!phoneOrCamera.kind) {
+            consecutiveAnomalyRef.current = {
+              kind: null,
+              subtype: null,
+              count: 0,
+            };
+          } else {
+            const prev = consecutiveAnomalyRef.current;
+            const nextCount =
+              prev.kind === phoneOrCamera.kind ? prev.count + 1 : 1;
+            const requiredFrames =
+              Number.isInteger(phoneOrCamera.requiredFrames) &&
+              phoneOrCamera.requiredFrames > 0
+                ? phoneOrCamera.requiredFrames
+                : 2;
+            consecutiveAnomalyRef.current = {
+              kind: phoneOrCamera.kind,
+              subtype: phoneOrCamera.subtype,
+              count: nextCount,
+            };
+
+            if (
+              nextCount >= requiredFrames &&
+              Date.now() - lastCameraIssueAtRef.current >=
+                CAMERA_ISSUE_COOLDOWN_MS
+            ) {
+              lastCameraIssueAtRef.current = Date.now();
+              consecutiveAnomalyRef.current = {
+                kind: null,
+                subtype: null,
+                count: 0,
+              };
+              const ts = getServerNow(clockRef.current);
+
+              if (phoneOrCamera.kind === "external_device") {
+                queue.enqueue(
+                  "external_device",
+                  {
+                    subtype: phoneOrCamera.subtype,
+                    label: phoneOrCamera.label,
+                    detail: phoneOrCamera.detail,
+                    deviceKind:
+                      phoneOrCamera.source === "ml_object"
+                        ? "ml_object_detector"
+                        : "camera_vision",
+                  },
+                  ts
+                );
+                recordViolationProof("mobile_phone", phoneOrCamera.detail, ts);
+              } else {
+                recordViolationProof(
+                  "camera_blocked",
+                  phoneOrCamera.detail,
+                  ts
+                );
+              }
+            }
+          }
+
+          // 2. Face count monitoring (BlazeFace: multiple faces or candidate left after appearing)
+          if (!mlScan.faceFinding) {
+            faceAnomalyRef.current = { subtype: null, count: 0 };
+          } else {
+            const ff = mlScan.faceFinding;
+            const prevFace = faceAnomalyRef.current;
+            const nextFaceCount =
+              prevFace.subtype === ff.subtype ? prevFace.count + 1 : 1;
+            faceAnomalyRef.current = {
+              subtype: ff.subtype,
+              count: nextFaceCount,
+            };
+
+            if (
+              nextFaceCount >= ff.requiredFrames &&
+              Date.now() - lastFaceIssueAtRef.current >= CAMERA_ISSUE_COOLDOWN_MS
+            ) {
+              lastFaceIssueAtRef.current = Date.now();
+              faceAnomalyRef.current = { subtype: null, count: 0 };
+              const ts = getServerNow(clockRef.current);
+              queue.enqueue(
+                "face_violation",
+                {
+                  subtype: ff.subtype,
+                  label: ff.label,
+                  detail: ff.detail,
+                  count: ff.count,
+                },
+                ts
+              );
+              recordViolationProof(ff.subtype, ff.detail, ts);
+            }
+          }
+        } finally {
+          scanInFlight = false;
         }
       }, CAMERA_CHECK_INTERVAL_MS);
 
@@ -537,7 +632,9 @@ export default function AssessmentWorkspace() {
             const ts = getServerNow(clockRef.current);
             queue.enqueue("external_device", payload, ts);
             recordViolationProof(
-              "external_device",
+              payload?.subtype === "mobile_phone_device"
+                ? "mobile_phone"
+                : "external_device",
               payload.detail || payload.label,
               ts
             );
@@ -630,7 +727,36 @@ export default function AssessmentWorkspace() {
     if (!session || locked || submitManagerRef.current?.isInFlight()) {
       return;
     }
-    submitManagerRef.current?.initiate(codeRef.current);
+    submitManagerRef.current?.initiate(
+      codeRef.current,
+      testSummaryRef.current
+    );
+  }
+
+  async function handleRunTests() {
+    if (!session || locked || runningTests) {
+      return;
+    }
+    const q = session.questionData ?? getQuestionById(session.questionId);
+    setRunningTests(true);
+    setLeftTab("tests");
+
+    try {
+      const result = await runQuestionTestCases({
+        code: codeRef.current,
+        question: q,
+      });
+      setTestRunResult(result);
+      setSelectedCaseIndex(0);
+      testSummaryRef.current = {
+        passedCount: result.passedCount,
+        totalCount: result.totalCount,
+        verdict: result.verdict,
+        runtimeMs: result.runtimeMs,
+      };
+    } finally {
+      setRunningTests(false);
+    }
   }
 
   function captureClipboardProof(reason, detail, ts) {
@@ -787,6 +913,24 @@ export default function AssessmentWorkspace() {
   }
 
   const noiseActive = micLevel >= 12;
+  const activeQuestion =
+    session.questionData ?? getQuestionById(session.questionId);
+  const sampleCases = activeQuestion.testCases.filter((tc) => tc.isSample);
+  const displayedCases =
+    testRunResult && testRunResult.results.length > 0
+      ? testRunResult.results
+      : sampleCases.map((tc) => ({
+          id: tc.id,
+          label: tc.label,
+          isSample: true,
+          passed: null,
+          inputText: tc.args.map(formatTestValue).join(", "),
+          expectedText: formatTestValue(tc.expected),
+          actualText: null,
+          error: null,
+        }));
+  const activeCase =
+    displayedCases[selectedCaseIndex] ?? displayedCases[0] ?? null;
 
   return (
     <div className={styles.page}>
@@ -862,34 +1006,255 @@ export default function AssessmentWorkspace() {
       </header>
 
       <main className={styles.main}>
-        <section
-          className={styles.questionCard}
-          aria-labelledby="prompt-label"
-          onCopy={handleEditorCopy}
-        >
-          <div id="prompt-label" className={styles.questionLabel}>
-            Problem Prompt
-          </div>
-          <p className={styles.questionText}>
-            {session.question ?? ASSESSMENT_QUESTION}
-          </p>
-        </section>
-
         {submitAlert && (
           <div className={styles.alert} role="alert">
             {submitAlert}
           </div>
         )}
 
-        <CodeEditor
-          value={code}
-          onChange={handleCodeChange}
-          disabled={locked}
-          onPaste={handleEditorPaste}
-          onCopy={handleEditorCopy}
-          onCut={handleEditorCut}
-          onDrop={handleEditorDrop}
-        />
+        <div className={styles.workspaceSplit}>
+          <section
+            className={styles.problemPane}
+            aria-label="Problem description and test cases"
+            onCopy={handleEditorCopy}
+          >
+            <div className={styles.paneTabs} role="tablist">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={leftTab === "description"}
+                className={`${styles.paneTab} ${
+                  leftTab === "description" ? styles.paneTabActive : ""
+                }`}
+                onClick={() => setLeftTab("description")}
+              >
+                Description
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={leftTab === "tests"}
+                className={`${styles.paneTab} ${
+                  leftTab === "tests" ? styles.paneTabActive : ""
+                }`}
+                onClick={() => setLeftTab("tests")}
+              >
+                Test Cases
+                {testRunResult && testRunResult.totalCount > 0 && (
+                  <span
+                    className={`${styles.tabScoreBadge} ${
+                      testRunResult.passedCount === testRunResult.totalCount
+                        ? styles.tabScorePass
+                        : styles.tabScoreFail
+                    }`}
+                  >
+                    {testRunResult.passedCount}/{testRunResult.totalCount}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {leftTab === "description" ? (
+              <div className={styles.paneBody}>
+                <div className={styles.problemHeader}>
+                  <h2 className={styles.problemTitle}>
+                    {activeQuestion.title}
+                  </h2>
+                  <span
+                    className={`${styles.difficultyBadge} ${
+                      activeQuestion.difficulty === "Medium"
+                        ? styles.difficultyMedium
+                        : styles.difficultyEasy
+                    }`}
+                  >
+                    {activeQuestion.difficulty}
+                  </span>
+                </div>
+
+                <p className={styles.questionText}>{activeQuestion.prompt}</p>
+                <p className={styles.questionDesc}>
+                  {activeQuestion.description}
+                </p>
+
+                <div className={styles.examplesList}>
+                  {activeQuestion.examples.map((ex, idx) => (
+                    <div key={idx} className={styles.exampleBox}>
+                      <div className={styles.exampleHeading}>
+                        Example {idx + 1}
+                      </div>
+                      <pre className={styles.examplePre}>
+                        <strong>Input:</strong> {ex.input}
+                        {"\n"}
+                        <strong>Output:</strong> {ex.output}
+                        {ex.explanation ? `\nExplanation: ${ex.explanation}` : ""}
+                      </pre>
+                    </div>
+                  ))}
+                </div>
+
+                <div className={styles.constraintsBox}>
+                  <div className={styles.exampleHeading}>Constraints</div>
+                  <ul className={styles.constraintsList}>
+                    {activeQuestion.constraints.map((c, idx) => (
+                      <li key={idx}>{c}</li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            ) : (
+              <div className={styles.paneBody} aria-live="polite">
+                {testRunResult && (
+                  <div
+                    className={`${styles.verdictBanner} ${
+                      testRunResult.verdict === "Accepted"
+                        ? styles.verdictPass
+                        : styles.verdictFail
+                    }`}
+                  >
+                    <strong>
+                      {testRunResult.verdict} (
+                      {testRunResult.passedCount} /{" "}
+                      {testRunResult.totalCount} passed)
+                    </strong>
+                    <span>{testRunResult.runtimeMs} ms</span>
+                  </div>
+                )}
+
+                {testRunResult?.error && (
+                  <pre className={styles.errorTrace}>{testRunResult.error}</pre>
+                )}
+
+                {displayedCases.length > 0 && (
+                  <>
+                    <div className={styles.caseTabs}>
+                      {displayedCases.map((tc, idx) => (
+                        <button
+                          key={tc.id}
+                          type="button"
+                          onClick={() => setSelectedCaseIndex(idx)}
+                          className={`${styles.caseTab} ${
+                            selectedCaseIndex === idx ? styles.caseTabActive : ""
+                          }`}
+                        >
+                          {tc.passed === true && (
+                            <span className={styles.caseDotPass} aria-hidden="true" />
+                          )}
+                          {tc.passed === false && (
+                            <span className={styles.caseDotFail} aria-hidden="true" />
+                          )}
+                          <span>{tc.label}</span>
+                        </button>
+                      ))}
+                    </div>
+
+                    {activeCase && (
+                      <div className={styles.caseDetail}>
+                        {activeCase.isSample ? (
+                          <>
+                            <div className={styles.ioBlock}>
+                              <span className={styles.ioLabel}>Input</span>
+                              <pre className={styles.ioPre}>
+                                {activeCase.inputText}
+                              </pre>
+                            </div>
+                            <div className={styles.ioBlock}>
+                              <span className={styles.ioLabel}>
+                                Expected Output
+                              </span>
+                              <pre className={styles.ioPre}>
+                                {activeCase.expectedText}
+                              </pre>
+                            </div>
+                            {activeCase.actualText !== null && (
+                              <div className={styles.ioBlock}>
+                                <span className={styles.ioLabel}>
+                                  Your Output
+                                </span>
+                                <pre
+                                  className={`${styles.ioPre} ${
+                                    activeCase.passed
+                                      ? styles.ioPrePass
+                                      : styles.ioPreFail
+                                  }`}
+                                >
+                                  {activeCase.actualText}
+                                  {activeCase.error
+                                    ? `\n${activeCase.error}`
+                                    : ""}
+                                </pre>
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          <div className={styles.hiddenCaseBox}>
+                            <strong>Hidden Verification Case</strong>
+                            <p>
+                              {activeCase.passed
+                                ? "Passed hidden test assertion."
+                                : activeCase.error
+                                ? `Failed with runtime error: ${activeCase.error}`
+                                : "Output did not match expected result."}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {testRunResult?.logs?.length > 0 && (
+                  <div className={styles.ioBlock}>
+                    <span className={styles.ioLabel}>Console Stdout</span>
+                    <pre className={styles.ioPre}>
+                      {testRunResult.logs.join("\n")}
+                    </pre>
+                  </div>
+                )}
+
+                {!testRunResult && (
+                  <p className={styles.caseHint}>
+                    Click <strong>Run Tests</strong> below the editor to verify
+                    your solution against {activeQuestion.testCases.length}{" "}
+                    automated test cases (3 sample + 2 hidden).
+                  </p>
+                )}
+              </div>
+            )}
+          </section>
+
+          <section
+            className={styles.editorPane}
+            aria-label="Solution workspace"
+          >
+            <CodeEditor
+              value={code}
+              onChange={handleCodeChange}
+              disabled={locked}
+              onPaste={handleEditorPaste}
+              onCopy={handleEditorCopy}
+              onCut={handleEditorCut}
+              onDrop={handleEditorDrop}
+            />
+
+            <div className={styles.editorFooter}>
+              <span className={styles.runnerStatus}>
+                {runningTests
+                  ? "Running test cases in sandbox..."
+                  : testRunResult
+                  ? `${testRunResult.verdict} • ${testRunResult.passedCount}/${testRunResult.totalCount} cases passed (${testRunResult.runtimeMs} ms)`
+                  : `Function: ${activeQuestion.functionName}(...) • ${activeQuestion.testCases.length} cases`}
+              </span>
+              <button
+                type="button"
+                className={styles.runTestsBtn}
+                onClick={handleRunTests}
+                disabled={locked || runningTests}
+              >
+                {runningTests ? "Running..." : "Run Tests"}
+              </button>
+            </div>
+          </section>
+        </div>
       </main>
     </div>
   );

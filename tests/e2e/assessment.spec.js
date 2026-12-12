@@ -5,6 +5,47 @@ import {
   SHORT_BASE_URL,
 } from "./constants.cjs";
 
+const SOLUTIONS = {
+  "first-unique-char": `function firstUniqueChar(s) {
+  const counts = new Map();
+  for (const ch of s) counts.set(ch, (counts.get(ch) || 0) + 1);
+  for (const ch of s) if (counts.get(ch) === 1) return ch;
+  return null;
+}`,
+  "two-sum": `function twoSum(nums, target) {
+  const seen = new Map();
+  for (let i = 0; i < nums.length; i++) {
+    const need = target - nums[i];
+    if (seen.has(need)) return [seen.get(need), i];
+    seen.set(nums[i], i);
+  }
+  return [];
+}`,
+  "valid-palindrome": `function isPalindrome(s) {
+  const clean = s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return clean === clean.split("").reverse().join("");
+}`,
+  "valid-anagram": `function isAnagram(s, t) {
+  if (s.length !== t.length) return false;
+  const counts = new Map();
+  for (const ch of s) counts.set(ch, (counts.get(ch) || 0) + 1);
+  for (const ch of t) {
+    const n = (counts.get(ch) || 0) - 1;
+    if (n < 0) return false;
+    counts.set(ch, n);
+  }
+  return true;
+}`,
+  "max-subarray": `function maxSubArray(nums) {
+  let best = nums[0], cur = nums[0];
+  for (let i = 1; i < nums.length; i++) {
+    cur = Math.max(nums[i], cur + nums[i]);
+    best = Math.max(best, cur);
+  }
+  return best;
+}`,
+};
+
 function uniqueEmail(prefix) {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@example.com`;
 }
@@ -91,14 +132,21 @@ test.describe("TestX Proctored Assessment E2E", () => {
     await page.getByLabel("Full Name").fill(candidateName);
     await page.getByLabel("Email Address").fill(email);
     await page.getByRole("checkbox").check();
+
+    const startRespPromise = page.waitForResponse(
+      (res) =>
+        res.url().includes("/api/sessions/start") && res.status() === 201
+    );
     await page.getByRole("button", { name: "Start Assessment" }).click();
+    const startJson = await (await startRespPromise).json();
 
     await expect(page).toHaveURL(`${MAIN_BASE_URL}/assessment`);
     await expect(
-      page.getByText(
-        "Write a JavaScript function firstUniqueChar(s) that returns the first non-repeating character, or null if there is none."
-      )
+      page.getByRole("heading", { name: startJson.questionData.title })
     ).toBeVisible();
+    await expect(page.getByText(startJson.question)).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Description" })).toBeVisible();
+    await expect(page.getByRole("tab", { name: /Test Cases/ })).toBeVisible();
     await expect(page.getByText("Monitoring active")).toBeVisible();
     await expect(page.getByText("Mic", { exact: true })).toBeVisible();
     // Candidate must NEVER see a camera preview or captured proof images.
@@ -119,13 +167,21 @@ test.describe("TestX Proctored Assessment E2E", () => {
     const editor = page.getByLabel("JavaScript code editor");
     await expect(editor).toBeEnabled();
 
-    // Test Tab indentation and typing code.
-    await editor.fill("function firstUniqueChar(s) {\n");
+    // Test Tab indentation cleanly, then fill solution & run LeetCode test cases.
+    await editor.fill("function testIndent() {\n");
     await editor.press("Tab");
     await editor.type("return null;\n}");
     await expect(editor).toHaveValue(
-      "function firstUniqueChar(s) {\n  return null;\n}"
+      "function testIndent() {\n  return null;\n}"
     );
+
+    const workingSolution = SOLUTIONS[startJson.questionId];
+    expect(workingSolution).toBeTruthy();
+    await editor.fill(workingSolution);
+    await page.getByRole("button", { name: "Run Tests" }).click();
+    await expect(
+      page.getByText("Accepted (5 / 5 passed)")
+    ).toBeVisible();
 
     // UC-02: Dispatch window blur and focus events.
     await page.evaluate(() => {
@@ -207,8 +263,11 @@ test.describe("TestX Proctored Assessment E2E", () => {
 
       await expect(reviewerPage.getByText(candidateName)).toBeVisible();
       await expect(
+        reviewerPage.getByText("Accepted (5/5)")
+      ).toBeVisible();
+      await expect(
         reviewerPage.getByRole("region", { name: "Submitted code" })
-      ).toContainText("firstUniqueChar");
+      ).toContainText(startJson.questionData.functionName);
 
       const proofRegion = reviewerPage.getByRole("region", {
         name: "Violation camera proof",
@@ -634,6 +693,8 @@ test.describe("TestX Proctored Assessment E2E", () => {
         const row = reviewerPage.locator("tr", { hasText: email });
         await expect(row).toBeVisible();
         await expect(row).toContainText("Devices: 1");
+        await expect(row).toContainText("Mobile Phones: 1");
+        await expect(row).toContainText("Mobile phone detected");
         await expect(row).toContainText("Proof Pics: 1");
         await expect(row.locator("img").first()).toBeVisible();
 
@@ -645,6 +706,9 @@ test.describe("TestX Proctored Assessment E2E", () => {
           name: "Violation camera proof",
         });
         await expect(proofRegion).toContainText("1 photo captured");
+        await expect(
+          proofRegion.getByText("Mobile Phone Detected").first()
+        ).toBeVisible();
         const loaded = await proofRegion
           .locator("img")
           .first()
@@ -655,6 +719,191 @@ test.describe("TestX Proctored Assessment E2E", () => {
       }
     } finally {
       await camCtx.close();
+    }
+  });
+
+  test("UC-02, UC-06: Camera dark-mode mobile phone detection triggers mobile_phone_detected flag and proof photo", async ({
+    browser,
+  }) => {
+    const email = uniqueEmail("darkphone");
+    const camCtx = await browser.newContext({
+      permissions: ["camera", "microphone"],
+    });
+    const page = await camCtx.newPage();
+
+    try {
+      await page.addInitScript(() => {
+        const fakeCam = document.createElement("canvas");
+        fakeCam.width = 320;
+        fakeCam.height = 240;
+        const ctx = fakeCam.getContext("2d");
+        window.__darkPhoneShown = false;
+
+        const paint = () => {
+          // Neutral bright indoor room baseline (#94a3b8)
+          ctx.fillStyle = "#94a3b8";
+          ctx.fillRect(0, 0, 320, 240);
+          if (window.__darkPhoneShown) {
+            // Matte dark smartphone chassis + dark-mode screen (no bright glare!)
+            ctx.fillStyle = "#090d16";
+            ctx.fillRect(110, 45, 90, 150);
+            ctx.fillStyle = "#1e293b";
+            ctx.fillRect(116, 55, 78, 130);
+          }
+          requestAnimationFrame(paint);
+        };
+        paint();
+
+        const md = navigator.mediaDevices;
+        if (md && typeof md.getUserMedia === "function") {
+          md.getUserMedia = async () => fakeCam.captureStream(15);
+        }
+      });
+
+      await page.goto(MAIN_BASE_URL);
+      await page.getByLabel("Full Name").fill("Dark Phone Candidate");
+      await page.getByLabel("Email Address").fill(email);
+      await page.getByRole("checkbox").check();
+      await page.getByRole("button", { name: "Start Assessment" }).click();
+
+      await expect(page).toHaveURL(`${MAIN_BASE_URL}/assessment`);
+      await expect(page.getByRole("timer")).toHaveText("14:58");
+
+      const eventFlushPromise = page.waitForResponse(async (res) => {
+        if (!res.url().includes("/api/sessions/events") || res.status() !== 200) {
+          return false;
+        }
+        const postBody = res.request().postData() || "";
+        return postBody.includes("mobile_phone_detected");
+      });
+
+      await page.evaluate(() => {
+        window.__darkPhoneShown = true;
+      });
+      await eventFlushPromise;
+
+      await page.getByRole("button", { name: "Submit Assessment" }).click();
+      await expect(
+        page.getByRole("heading", { name: "TestX Assessment Submitted" })
+      ).toBeVisible();
+
+      const reviewerCtx = await browser.newContext({
+        httpCredentials: {
+          username: "reviewer",
+          password: E2E_REVIEWER_PASSWORD,
+        },
+      });
+      const reviewerPage = await reviewerCtx.newPage();
+      try {
+        await reviewerPage.goto(`${MAIN_BASE_URL}/reviewer`);
+        const row = reviewerPage.locator("tr", { hasText: email });
+        await expect(row).toBeVisible();
+        await expect(row).toContainText("Mobile Phones: 1");
+        await expect(row).toContainText("Mobile phone detected");
+        await expect(row).toContainText("Proof Pics: 1");
+
+        await row.getByRole("link", { name: "View Audit" }).click();
+        await expect(
+          reviewerPage.getByText("Mobile Phone Detected").first()
+        ).toBeVisible();
+      } finally {
+        await reviewerCtx.close();
+      }
+    } finally {
+      await camCtx.close();
+    }
+  });
+
+  test("UC-01: Random question pool assigns varied problems across starts and preserves problem on reload", async ({
+    page,
+  }) => {
+    const pickedIds = new Set();
+    for (let i = 0; i < 6; i++) {
+      const startRes = await page.request.post(`${MAIN_BASE_URL}/api/sessions/start`, {
+        data: {
+          name: `Pool Candidate ${i}`,
+          email: uniqueEmail(`pool-${i}`),
+          consent: true,
+        },
+      });
+      expect(startRes.status()).toBe(201);
+      const started = await startRes.json();
+      pickedIds.add(started.questionId);
+      if (pickedIds.size >= 2) {
+        break;
+      }
+    }
+    expect(pickedIds.size).toBeGreaterThanOrEqual(2);
+
+    // Reloading workspace preserves the exact randomly assigned question.
+    const email = uniqueEmail("persist-q");
+    await page.goto(MAIN_BASE_URL);
+    await page.getByLabel("Full Name").fill("Persist Question");
+    await page.getByLabel("Email Address").fill(email);
+    await page.getByRole("checkbox").check();
+
+    const respPromise = page.waitForResponse(
+      (res) => res.url().includes("/api/sessions/start") && res.status() === 201
+    );
+    await page.getByRole("button", { name: "Start Assessment" }).click();
+    const { questionData } = await (await respPromise).json();
+
+    await expect(page).toHaveURL(`${MAIN_BASE_URL}/assessment`);
+    await expect(
+      page.getByRole("heading", { name: questionData.title })
+    ).toBeVisible();
+
+    await page.reload();
+    await expect(
+      page.getByRole("heading", { name: questionData.title })
+    ).toBeVisible();
+  });
+
+  test("UC-02: Local MediaPipe face and mobile ML models and WASM runtime serve cleanly on workspace", async ({
+    browser,
+  }) => {
+    const mlCtx = await browser.newContext({
+      permissions: ["camera", "microphone"],
+    });
+    const page = await mlCtx.newPage();
+    const pageErrors = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+
+    try {
+      const [wasmRes, faceRes, objRes] = await Promise.all([
+        page.request.get(`${MAIN_BASE_URL}/mediapipe/wasm/vision_wasm_internal.wasm`),
+        page.request.get(`${MAIN_BASE_URL}/models/blaze_face_short_range.tflite`),
+        page.request.get(`${MAIN_BASE_URL}/models/efficientdet_lite0.tflite`),
+      ]);
+      expect(wasmRes.status()).toBe(200);
+      expect(faceRes.status()).toBe(200);
+      expect(objRes.status()).toBe(200);
+
+      await page.goto(MAIN_BASE_URL);
+      await page.getByLabel("Full Name").fill("ML Model Candidate");
+      await page.getByLabel("Email Address").fill(uniqueEmail("mlcheck"));
+      await page.getByRole("checkbox").check();
+
+      const modelLoadPromise = Promise.all([
+        page.waitForResponse(
+          (res) =>
+            res.url().includes("/models/blaze_face_short_range.tflite") &&
+            res.status() === 200
+        ),
+        page.waitForResponse(
+          (res) =>
+            res.url().includes("/models/efficientdet_lite0.tflite") &&
+            res.status() === 200
+        ),
+      ]);
+
+      await page.getByRole("button", { name: "Start Assessment" }).click();
+      await expect(page).toHaveURL(`${MAIN_BASE_URL}/assessment`);
+      await modelLoadPromise;
+      await expect(page.getByText("Monitoring active")).toBeVisible();
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await mlCtx.close();
     }
   });
 });

@@ -20,9 +20,9 @@ This visual guide walks through every candidate and reviewer screen in **TestX**
 
 ![Candidate Coding Workspace](screenshots/02-workspace.png)
 
-- Displays the assessment prompt (`firstUniqueChar(s)`), a monospace code editor with synchronized line numbers (`Tab` inserts 2 spaces, `20,000` character cap), and live draft persistence in `localStorage`.
-- Header bar shows candidate identity, the **Monitoring active** widget (live microphone noise level meter with graceful fallback status), a server-synced countdown timer starting at `15:00`, and **Submit Assessment** — without displaying any camera preview or snapshots to the candidate.
-- Enforces single-tab execution via the Web Locks API and quietly captures strictly alternating `integrity_blur` / `integrity_focus`, `clipboard_copy` (`copy`/`cut`), `clipboard_paste` (`paste`/`drop`), `background_noise` spikes, `external_device` hardware/display detections, camera lens obstruction/loss (`camera_blocked` / `camera_unavailable`), and silent webcam proof photos on every violation into a persistent `<50 KB` batched queue.
+- Side-by-side LeetCode-style coding interface: the left pane switches between **Description** (problem prompt, examples, constraints) and **Test Cases** (clickable Case 1–3 + Hidden 1–2 pills, `INPUT`, `EXPECTED OUTPUT`, `YOUR OUTPUT`, `stdout`, and verdict banner), while the right pane hosts the monospace code editor (`Tab` inserts 2 spaces, `20,000` character cap), live draft persistence in `localStorage`, and **Run Tests** inside an isolated opaque-origin `<iframe sandbox="allow-scripts">`. Each session receives a randomly chosen problem from the 5-problem bank persisted in SQLite (`question_id`).
+- Header bar shows candidate identity, a **Light / Dark** theme toggle, the **Monitoring active** widget (live microphone noise level meter with graceful fallback status), a server-synced countdown timer starting at `15:00`, and **Submit Assessment** — without displaying any camera preview or snapshots to the candidate.
+- Enforces single-tab execution via the Web Locks API and quietly captures strictly alternating `integrity_blur` / `integrity_focus`, `clipboard_copy` (`copy`/`cut`), `clipboard_paste` (`paste`/`drop`), `background_noise` spikes, `external_device` hardware/display/phone detections, camera lens obstruction/loss (`camera_blocked` / `camera_unavailable`), and silent webcam proof photos on every violation into a persistent `<50 KB` batched queue.
 
 ---
 
@@ -49,7 +49,7 @@ This visual guide walks through every candidate and reviewer screen in **TestX**
 ![Reviewer Candidate Roster](screenshots/05-reviewer-roster.png)
 
 - Protected by HTTP Basic authentication in `proxy.js` (using `REVIEWER_PASSWORD`; access denied when unset), with a **Light / Dark** theme switcher in the header.
-- Summarizes attempt counts (`Total`, `Submitted`, `In-Progress`, `Expired`, `Sessions with Flags`) and lists candidate history with status badges, integrity summary pills (including `Proof Pics`), expandable **Quick Report** previews with captured violation photos, **View Audit**, and `.jsonl` download links.
+- Summarizes attempt counts (`Total`, `Submitted`, `In-Progress`, `Expired`, `Sessions with Flags`) and lists candidate history with status badges, assigned problem title/difficulty, integrity summary pills (including `Tests: X/Y` / `Not run` and `Proof Pics`), inline violation proof previews, expandable **Quick Report** previews, **View Audit**, and `.jsonl` download links.
 
 ---
 
@@ -58,7 +58,7 @@ This visual guide walks through every candidate and reviewer screen in **TestX**
 ![Reviewer Session Audit](screenshots/06-reviewer-audit.png)
 
 - Dedicated **Violation Camera Proof** gallery displays all violation-triggered camera photos with `+mm:ss` timestamps, sequence numbers, reason tags, and trigger details.
-- Side-by-side view of the syntax-highlighted submission (rendered as React elements without `dangerouslySetInnerHTML`) and chronological telemetry timeline with `+mm:ss` offsets, copy/cut/paste/drop lengths, background-noise spikes, violation proof thumbnails, and highlighted flagged events.
+- Side-by-side view of the **Submitted Code** card (showing the assigned problem prompt, LeetCode test-case verdict badge such as `Accepted (5/5)`, and syntax-highlighted solution rendered as React elements without `dangerouslySetInnerHTML`) and chronological telemetry timeline with `+mm:ss` offsets, copy/cut/paste/drop lengths, background-noise spikes, violation proof thumbnails, and highlighted flagged events.
 - Displays **Integrity Summary & Flags** (`>3` tab switches, `>100`-character paste/drop/copy, background noise detected, camera obstructed/unavailable, late submission), an interactive **0–100 Score** form (`PATCH /api/reviewer/sessions/:id/score`), and a **Download Session Log (`.jsonl`)** link for the session's isolated log file (`GET /api/reviewer/sessions/:id/log`).
 - Gracefully renders fallback rows (`Unreadable event`, `Missing events`, `No telemetry recorded`, `No return recorded`, and `Snapshot unavailable`) if telemetry is missing or corrupted.
 

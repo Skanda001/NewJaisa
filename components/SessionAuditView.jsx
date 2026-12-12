@@ -140,6 +140,13 @@ function renderTimelineRow(item) {
         </>
       )}
 
+      {item.type === "face_violation" && (
+        <>
+          <div className={styles.eventTitle}>{item.label}</div>
+          <div className={styles.eventDetail}>{item.detail}</div>
+        </>
+      )}
+
       {item.type === "snapshot" && (
         <>
           <div className={styles.eventTitle}>
@@ -237,6 +244,18 @@ export default function SessionAuditView({ data }) {
                 </span>
               </div>
               <div>
+                <span className={styles.metricLabel}>Mobile Phones</span>
+                <span className={styles.metricValue}>
+                  {summary.mobileCount ?? 0}
+                </span>
+              </div>
+              <div>
+                <span className={styles.metricLabel}>Face Alerts</span>
+                <span className={styles.metricValue}>
+                  {summary.faceIssueCount ?? 0}
+                </span>
+              </div>
+              <div>
                 <span className={styles.metricLabel}>Camera Issues</span>
                 <span className={styles.metricValue}>
                   {summary.cameraIssueCount ?? 0}
@@ -325,7 +344,32 @@ export default function SessionAuditView({ data }) {
 
         <section className={styles.splitLayout} aria-label="Code and telemetry timeline">
           <div className={styles.card}>
-            <h2 className={styles.cardTitle}>Submitted Code</h2>
+            <div className={styles.codeHeaderRow}>
+              <h2 className={styles.cardTitle}>Submitted Code</h2>
+              {session.testSummary ? (
+                <span
+                  className={`${styles.testSummaryBadge} ${
+                    session.testSummary.verdict === "Accepted"
+                      ? styles.testSummaryPass
+                      : styles.testSummaryFail
+                  }`}
+                >
+                  {session.testSummary.verdict} (
+                  {session.testSummary.passedCount}/
+                  {session.testSummary.totalCount})
+                </span>
+              ) : (
+                <span className={styles.testSummaryNone}>Tests: Not run</span>
+              )}
+            </div>
+            {session.question && (
+              <div className={styles.assignedQuestionBox}>
+                <strong>
+                  {session.question.title} ({session.question.difficulty})
+                </strong>
+                <p>{session.question.prompt}</p>
+              </div>
+            )}
             <HighlightedCode code={session.code} />
           </div>
 
