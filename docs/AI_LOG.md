@@ -219,3 +219,16 @@ This log records every user prompt verbatim alongside a factual summary of actio
 - Updated `lib/client/storage.js` (`hasActiveOrPendingSession`) and `components/AssessmentWorkspace.jsx` so manual submit, deadline auto-submit, and page reloads lock the editor/button with the cached final code, skip telemetry if already pending submission, show a `role="alert"` retry banner, recover on `online` / reload, and prevent Back/bfcache reopening after submission.
 - Added unit tests in `tests/unit/submission.test.js` covering exponential backoff, `online` recovery, `409` idempotent completion, non-409 `4xx` stop + cache preservation, and single-flight concurrency.
 - Ran `npm run lint` (0 errors), `npm run test:coverage` (8 files, 29 tests passed), and `npm run build` (0 warnings).
+
+---
+
+## Prompt 10
+
+> continue
+
+**Summary:** Executed **Checkpoint 7** (Reviewer auth and roster):
+- Added `proxy.js` protecting `/reviewer/:path*` and `/api/reviewer/:path*` with HTTP Basic authentication against `REVIEWER_PASSWORD` (denying all access if unset), returning `401` with `WWW-Authenticate` header (JSON for `/api/reviewer/*`, plain text for `/reviewer/*`).
+- Built `app/reviewer/page.js` (`dynamic = "force-dynamic"`) and `components/ReviewerRoster.jsx` (+ CSS module) listing candidate name, email, status badge (`In-Progress`, `Submitted`, `Expired`, plus `(Late)` tag), score (`"Not scored"` until set), flagged event count, summary counts, and link to `/reviewer/sessions/[id]`.
+- Resolved an ESLint `react-hooks/purity` error in `app/reviewer/page.js` by relying on `listReviewerSessions()`'s default timestamp parameter instead of calling `Date.now()` inside the component render body.
+- Added integration tests in `tests/integration/proxy-auth.test.js` covering `proxy.js` auth enforcement and `listReviewerSessions` status/score/flag aggregation.
+- Ran `npm run lint` (0 errors), `npm run test:coverage` (9 files, 31 tests passed; `proxy.js` 100% covered), and `npm run build` (`/reviewer` marked `ƒ (Dynamic)` and `ƒ Proxy (Middleware)` active).
