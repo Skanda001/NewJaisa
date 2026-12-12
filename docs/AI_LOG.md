@@ -166,3 +166,17 @@ This log records every user prompt verbatim alongside a factual summary of actio
 - Implemented `lib/services/constants.js`, `lib/services/auth.js` (token generation/hashing, Bearer extraction, constant-time Basic Auth verification), `lib/services/validation.js` (onboarding, code length, score, telemetry event & JPEG snapshot validation), `lib/services/assessment.js` (duration/grace/status rules, telemetry timeline analysis with unreadable/missing/unreturned-blur fallbacks, flag heuristics), `lib/services/highlighter.js` (lossless JavaScript tokenizer), and `lib/services/sessions.js` (session service orchestration).
 - Added unit tests in `tests/unit/db.test.js`, `tests/unit/validation.test.js`, `tests/unit/assessment.test.js`, and `tests/unit/auth-and-highlighter.test.js`.
 - Ran `npm run test:coverage` (4 files, 12 tests passed) and `npm run lint` (0 errors).
+
+---
+
+## Prompt 6
+
+> continue
+
+**Summary:** Executed **Checkpoint 3** (API routes and integration tests):
+- Added `lib/services/http.js` for uniform JSON error formatting, body size limiting (`413`), Bearer token extraction, and HTTP Basic auth verification (`REVIEWER_PASSWORD`).
+- Implemented candidate routes: `POST /api/sessions/start`, `GET /api/sessions/me` (`dynamic = "force-dynamic"`), `POST /api/sessions/events` (64 KB batch limit, partial acceptance/rejection), and `POST /api/sessions/submit` (atomic single submission).
+- Implemented reviewer routes: `GET /api/reviewer/sessions` (`dynamic = "force-dynamic"`), `GET /api/reviewer/sessions/[id]` (`dynamic = "force-dynamic"`), and `PATCH /api/reviewer/sessions/[id]/score`.
+- Added `/*turbopackIgnore: true*/` in `lib/db/index.js` after `next build` reported a whole-project dynamic filesystem tracing warning.
+- Added `tests/integration/api-routes.test.js` covering start, restore, batch/tampered events, 413 payload limit, grace/late submit, double submit 409, reviewer auth, corrupt stored telemetry, malformed IDs, and score updates.
+- Ran `npm run test:coverage` (5 files, 16 tests passed; 90.19% statement coverage), `npm run lint` (0 errors), and `npm run build` (0 warnings; all API routes marked Dynamic `ƒ`).
