@@ -1,0 +1,134 @@
+import { describe, expect, it } from "vitest";
+import { MAX_CODE_LENGTH } from "@/lib/services/constants.js";
+import {
+  isValidSnapshotDataUrl,
+  isValidUuid,
+  normalizeEmail,
+  validateCodeSubmission,
+  validateEventsBatchBody,
+  validateOnboardingInput,
+  validateScoreInput,
+  validateTelemetryEvent,
+} from "@/lib/services/validation.js";
+
+const VALID_JPEG =
+  "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==";
+
+describe("Validation rules", () => {
+  it("UC-01: validates onboarding input and normalizes email", () => {
+    const ok = validateOnboardingInput({
+      name: "  Jane Doe  ",
+      email: "  Jane.Doe@Example.COM ",
+      consent: true,
+    });
+    expect(ok).toEqual({
+      valid: true,
+      errors: {},
+      data: {
+        name: "Jane Doe",
+        email: "jane.doe@example.com",
+        consent: true,
+      },
+    });
+
+    const empty = validateOnboardingInput({
+      name: "   ",
+      email: "not-an-email",
+      consent: false,
+    });
+    expect(empty.valid).toBe(false);
+    expect(empty.errors.name).toBeTruthy();
+    expect(empty.errors.email).toBeTruthy();
+    expect(empty.errors.consent).toBeTruthy();
+
+    // Consent must be strictly boolean true.
+    const truthyConsent = validateOnboardingInput({
+      name: "Jane",
+      email: "jane@example.com",
+      consent: "true",
+    });
+    expect(truthyConsent.valid).toBe(false);
+    expect(truthyConsent.errors.consent).toBeTruthy();
+    expect(normalizeEmail("  Test@Foo.ORG ")).toBe("test@foo.org");
+  });
+
+  it("UC-05: validates code submission length up to 20,000 characters", () => {
+    expect(validateCodeSubmission({ code: "a".repeat(MAX_CODE_LENGTH) }).valid).toBe(
+      true
+    );
+    expect(
+      validateCodeSubmission({ code: "a".repeat(MAX_CODE_LENGTH + 1) }).valid
+    ).toBe(false);
+    expect(validateCodeSubmission({ code: 123 }).valid).toBe(false);
+    expect(validateCodeSubmission(null).valid).toBe(false);
+  });
+
+  it("UC-06: validates reviewer score integer bounds (0-100) and UUID format", () => {
+    expect(validateScoreInput({ score: 0 })).toEqual({ valid: true, score: 0 });
+    expect(validateScoreInput({ score: 100 })).toEqual({
+      valid: true,
+      score: 100,
+    });
+    expect(validateScoreInput({ score: -1 }).valid).toBe(false);
+    expect(validateScoreInput({ score: 101 }).valid).toBe(false);
+    expect(validateScoreInput({ score: 88.5 }).valid).toBe(false);
+    expect(validateScoreInput({ score: "90" }).valid).toBe(false);
+
+    expect(isValidUuid("11111111-1111-4111-8111-111111111111")).toBe(true);
+    expect(isValidUuid("not-a-uuid")).toBe(false);
+  });
+
+  it("UC-02 & UC-03: validates telemetry events and canonicalizes payloads", () => {
+    const pasteZero = validateTelemetryEvent({
+      clientEventId: "evt-1",
+      seq: 1,
+      type: "clipboard_paste",
+      clientTs: 1234.6,
+      payload: { length: 0, source: "paste", leakedText: "should-strip" },
+    });
+    expect(pasteZero.valid).toBe(true);
+    expect(pasteZero.event.clientTs).toBe(1235);
+    expect(pasteZero.event.payload).toEqual({ source: "paste", length: 0 });
+
+    const dropEvent = validateTelemetryEvent({
+      clientEventId: "evt-2",
+      seq: 2,
+      type: "clipboard_paste",
+      clientTs: 2000,
+      payload: { length: 101, source: "drop" },
+    });
+    expect(dropEvent.valid).toBe(true);
+    expect(dropEvent.event.payload).toEqual({ source: "drop", length: 101 });
+
+    const invalidType = validateTelemetryEvent({
+      clientEventId: "evt-3",
+      seq: 3,
+      type: "unknown_event",
+      clientTs: 2000,
+      payload: {},
+    });
+    expect(invalidType.valid).toBe(false);
+
+    const invalidSnapshot = validateTelemetryEvent({
+      clientEventId: "evt-4",
+      seq: 4,
+      type: "snapshot",
+      clientTs: 2000,
+      payload: { dataUrl: "data:image/png;base64,AAAA" },
+    });
+    expect(invalidSnapshot.valid).toBe(false);
+    expect(isValidSnapshotDataUrl(VALID_JPEG)).toBe(true);
+
+    const validSnapshot = validateTelemetryEvent({
+      clientEventId: "evt-5",
+      seq: 5,
+      type: "snapshot",
+      clientTs: 2000,
+      payload: { dataUrl: VALID_JPEG },
+    });
+    expect(validSnapshot.valid).toBe(true);
+
+    expect(validateEventsBatchBody({ events: [] }).valid).toBe(true);
+    expect(validateEventsBatchBody({ events: "bad" }).valid).toBe(false);
+  });
+});

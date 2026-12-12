@@ -154,3 +154,15 @@ This log records every user prompt verbatim alongside a factual summary of actio
 - Verified `better-sqlite3` loads cleanly on Node v26.7.0 and reviewed bundled Next.js 16 docs (`proxy.md`, `route.md`, `serverExternalPackages.md`).
 - Removed default Google Fonts (`Geist`, `Geist_Mono`), demo SVGs in `public/`, and template page styling; replaced `app/layout.js`, `app/page.js`, and `app/globals.css` with clean system-font scaffolding.
 - Updated `.gitignore` (`!.env.example`, `/data/`, `*.db*`, `/test-results/`, `/playwright-report/`), `eslint.config.mjs` (ignore `coverage/**` and Playwright output), `vitest.config.mjs` (`@` alias, `tests/unit` & `tests/integration` only), `package.json` (`engines` and npm scripts), and `.env.example`.
+
+---
+
+## Prompt 5
+
+> continue
+
+**Summary:** Executed **Checkpoint 2** (Database layer, business rules, and unit tests):
+- Implemented `lib/db/index.js` (lazy SQLite initialization on first use, auto-creates directories and schema, WAL mode, foreign keys, busy timeout) and `lib/db/queries.js` (parameterized queries, atomic submission, idempotent event batch insert).
+- Implemented `lib/services/constants.js`, `lib/services/auth.js` (token generation/hashing, Bearer extraction, constant-time Basic Auth verification), `lib/services/validation.js` (onboarding, code length, score, telemetry event & JPEG snapshot validation), `lib/services/assessment.js` (duration/grace/status rules, telemetry timeline analysis with unreadable/missing/unreturned-blur fallbacks, flag heuristics), `lib/services/highlighter.js` (lossless JavaScript tokenizer), and `lib/services/sessions.js` (session service orchestration).
+- Added unit tests in `tests/unit/db.test.js`, `tests/unit/validation.test.js`, `tests/unit/assessment.test.js`, and `tests/unit/auth-and-highlighter.test.js`.
+- Ran `npm run test:coverage` (4 files, 12 tests passed) and `npm run lint` (0 errors).
