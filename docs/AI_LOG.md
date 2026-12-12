@@ -244,3 +244,15 @@ This log records every user prompt verbatim alongside a factual summary of actio
 - Built `components/SnapshotThumbnail.jsx` (client `<img>` error fallback to `"Snapshot unavailable"`), `components/ScoreForm.jsx` (client `0–100` validation and `PATCH /api/reviewer/sessions/[id]/score` submission), and `components/SessionAuditView.jsx` (+ CSS module) displaying summary flags, score form, and side-by-side code and chronological timeline (`+mm:ss` offsets, paste/drop lengths, snapshot thumbnails, highlighted flagged rows, `"Missing events"`, `"Unreadable event"`, `"No telemetry recorded"`, and `"No return recorded"`).
 - Added `app/reviewer/sessions/[id]/page.js` (`dynamic = "force-dynamic"`, awaiting `params` and triggering `notFound()` on unknown/malformed IDs) and `app/reviewer/sessions/[id]/not-found.js`.
 - Ran `npm run lint` (0 errors), `npm run test:coverage` (9 files, 31 tests passed), and `npm run build` (`/reviewer/sessions/[id]` marked `ƒ (Dynamic)`).
+
+---
+
+## Prompt 12
+
+> continue
+
+**Summary:** Executed **Checkpoint 9** (Playwright end-to-end suite):
+- Installed Playwright Chromium browser (`v1259`) and configured `playwright.config.mjs` + `tests/e2e/global-setup.mjs` + `tests/e2e/constants.cjs` to run two production `next start` servers (`3101` with `900s` duration + `./data/e2e-main.db`, and `3102` with `6s` duration + `./data/e2e-short.db`).
+- Implemented `tests/e2e/assessment.spec.js` covering `UC-01` through `UC-06`: invalid/empty onboarding, happy path (`start` → `Tab` indent → `blur`/`focus` → `paste` >100 chars → `submit` → Basic-auth reviewer verification & scoring), mid-test `reload` without spurious blur, double submit `409` & Back/Reload protection, hard expiration auto-submit at `00:00`, and offline-at-zero lock + `online` recovery.
+- Caught and fixed a real race bug in `components/CodeEditor.jsx`: moved `Tab` caret restoration from async `requestAnimationFrame` to synchronous `useLayoutEffect` (logged in `docs/BUG_LOG.md`), and filtered the Playwright alert locator past Next.js's built-in `__next-route-announcer__`.
+- Ran `npm run build` (0 warnings), `npm run test:e2e` (6/6 passed in 23.2s), `npm run test:e2e -- --repeat-each=3` (18/18 passed in 1.0m), `npm run lint` (0 errors), and `npm run test` (9 files, 31 tests passed; E2E specs excluded from Vitest).

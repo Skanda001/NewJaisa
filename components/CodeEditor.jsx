@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { MAX_CODE_LENGTH } from "@/lib/services/constants.js";
 import styles from "./CodeEditor.module.css";
 
@@ -13,8 +13,17 @@ export default function CodeEditor({
 }) {
   const textareaRef = useRef(null);
   const gutterRef = useRef(null);
+  const pendingSelectionRef = useRef(null);
 
   const lineCount = Math.max(1, value.split("\n").length);
+
+  useLayoutEffect(() => {
+    const pos = pendingSelectionRef.current;
+    if (pos !== null && textareaRef.current) {
+      textareaRef.current.setSelectionRange(pos, pos);
+      pendingSelectionRef.current = null;
+    }
+  }, [value]);
 
   function handleScroll(event) {
     if (gutterRef.current) {
@@ -38,14 +47,8 @@ export default function CodeEditor({
       return;
     }
 
+    pendingSelectionRef.current = start + indent.length;
     onChange(next);
-    const nextCursor = start + indent.length;
-    requestAnimationFrame(() => {
-      if (textareaRef.current) {
-        textareaRef.current.selectionStart = nextCursor;
-        textareaRef.current.selectionEnd = nextCursor;
-      }
-    });
   }
 
   function handleChange(event) {
