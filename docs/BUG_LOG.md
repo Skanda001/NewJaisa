@@ -61,3 +61,13 @@ Entries record real bugs encountered or edge cases explicitly designed and teste
 - **Root cause:** `package-lock.json` does not retain `"gypfile": false`, so npm `11.19.0` detected `binding.gyp` inside `node_modules/better-sqlite3` during lockfile restoration and synthesized a `node-gyp rebuild` lifecycle script.
 - **Fix:** Added `.npmrc` with `ignore-scripts=true` so fresh `npm install` runs use `better-sqlite3`'s bundled prebuilt `.node` binaries directly across Windows, macOS, and Linux without requiring a C++ compiler toolchain.
 - **Covering test:** Clean temporary-folder clone audit executing `npm install` → `npx playwright install chromium` → `npm run lint` → `npm run test` → `npm run build` → `npm run test:e2e` (all exited `0`).
+
+---
+
+## Entry 7 — Bug found: Hidden `<video>` off-viewport throttling and missing camera-based phone glare/object scan
+
+- **Label:** Bug found
+- **Symptom:** During live manual testing in Chrome on `http://localhost:3000`, holding a smartphone in front of the laptop camera logged zero `external_device` events and zero proof photos in `data/demo-logs/*.jsonl` and `/reviewer`.
+- **Root cause:** Three factors combined: (1) `.hiddenCameraFeed` used `left: -9999px`, which places the element outside the browser viewport where Chromium throttles/suspends video frame decoding; (2) the watchdog only checked for pitch-black lens blockage (`avgLuma < 8 && stdDev < 3`) every 5s (requiring 10s of pitch darkness) and had no check for bright handheld phone screens or object occlusion; (3) `/reviewer` only rendered proof images after expanding **Quick Report** or clicking **View Audit**.
+- **Fix:** Moved `.hiddenCameraFeed` inside the viewport (`right: 0; bottom: 0; width: 2px; height: 2px; opacity: 0.001; z-index: -1`), added 1s `8x6` grid luminance/baseline anomaly detection (`computeFrameGrid`, `evaluateCameraGridAnomaly`, `inspectCameraFrame` in `lib/client/cameraMonitor.js`) catching `phone_screen_glare` and `camera_device_object` with proof capture, and added immediate inline proof thumbnail strips directly on flagged `/reviewer` rows.
+- **Covering test:** `tests/unit/telemetry.test.js` (`computeFrameGrid` / `evaluateCameraGridAnomaly`) and `tests/e2e/assessment.spec.js` (`UC-02, UC-06: Camera bright-screen phone detection triggers silent flag and proof photo for reviewer`).

@@ -130,16 +130,37 @@ function renderTimelineRow(item) {
         </>
       )}
 
+      {item.type === "external_device" && (
+        <>
+          <div className={styles.eventTitle}>{item.label}</div>
+          <div className={styles.eventDetail}>
+            {item.detail}
+            {item.deviceKind ? ` • Type: ${item.deviceKind}` : ""}
+          </div>
+        </>
+      )}
+
       {item.type === "snapshot" && (
         <>
           <div className={styles.eventTitle}>
-            {item.source === "webcam"
+            {item.violation
+              ? `Violation Proof — ${item.reasonLabel ?? "Integrity Violation"}`
+              : item.source === "webcam"
               ? "Webcam Monitoring Snapshot"
               : "Monitoring Snapshot"}
           </div>
+          {item.detail && (
+            <div className={styles.eventDetail}>{item.detail}</div>
+          )}
           <SnapshotThumbnail
             src={item.dataUrl}
-            alt={`Webcam snapshot at ${item.offset ?? "+00:00"}`}
+            alt={
+              item.violation
+                ? `${item.reasonLabel ?? "Violation"} proof at ${
+                    item.offset ?? "+00:00"
+                  }`
+                : `Webcam snapshot at ${item.offset ?? "+00:00"}`
+            }
             className={styles.thumb}
             fallbackClassName={styles.thumbFallback}
           />
@@ -150,7 +171,7 @@ function renderTimelineRow(item) {
 }
 
 export default function SessionAuditView({ data }) {
-  const { session, summary, timeline } = data;
+  const { session, summary, timeline, violationProofs = [] } = data;
 
   return (
     <div className={styles.page}>
@@ -210,6 +231,24 @@ export default function SessionAuditView({ data }) {
                 </span>
               </div>
               <div>
+                <span className={styles.metricLabel}>External Devices</span>
+                <span className={styles.metricValue}>
+                  {summary.externalDeviceCount ?? 0}
+                </span>
+              </div>
+              <div>
+                <span className={styles.metricLabel}>Camera Issues</span>
+                <span className={styles.metricValue}>
+                  {summary.cameraIssueCount ?? 0}
+                </span>
+              </div>
+              <div>
+                <span className={styles.metricLabel}>Violation Pics</span>
+                <span className={styles.metricValue}>
+                  {summary.violationProofCount ?? violationProofs.length}
+                </span>
+              </div>
+              <div>
                 <span className={styles.metricLabel}>Flagged Events</span>
                 <span className={styles.metricValue}>
                   {summary.flaggedEventCount}
@@ -244,6 +283,44 @@ export default function SessionAuditView({ data }) {
               </a>
             </div>
           </div>
+        </section>
+
+        <section className={styles.card} aria-label="Violation camera proof">
+          <div className={styles.proofHeader}>
+            <h2 className={styles.cardTitle}>Violation Camera Proof</h2>
+            <span className={styles.proofCountBadge}>
+              {violationProofs.length} photo
+              {violationProofs.length === 1 ? "" : "s"} captured
+            </span>
+          </div>
+          {violationProofs.length === 0 ? (
+            <p className={styles.noFlags}>
+              No violation camera proof photos were triggered during this session.
+            </p>
+          ) : (
+            <div className={styles.proofGrid}>
+              {violationProofs.map((proof) => (
+                <article key={proof.id} className={styles.proofCard}>
+                  <SnapshotThumbnail
+                    src={proof.dataUrl}
+                    alt={`${proof.label} proof at ${proof.offset ?? "+00:00"}`}
+                    className={styles.proofThumb}
+                    fallbackClassName={styles.proofThumbFallback}
+                  />
+                  <div className={styles.proofMetaRow}>
+                    <span className={styles.offset}>
+                      {proof.offset ?? "+00:00"}
+                    </span>
+                    <span className={styles.proofSeq}>seq #{proof.seq}</span>
+                  </div>
+                  <div className={styles.proofReasonBadge}>{proof.label}</div>
+                  {proof.detail && (
+                    <p className={styles.eventDetail}>{proof.detail}</p>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
         </section>
 
         <section className={styles.splitLayout} aria-label="Code and telemetry timeline">

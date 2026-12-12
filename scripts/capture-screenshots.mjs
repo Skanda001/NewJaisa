@@ -68,7 +68,7 @@ async function main() {
       // 1-3: Candidate onboarding -> workspace -> submitted
       const candidateCtx = await browser.newContext({
         viewport: { width: 1280, height: 800 },
-        permissions: ["microphone"],
+        permissions: ["camera", "microphone"],
       });
       const page = await candidateCtx.newPage();
 
@@ -150,7 +150,7 @@ async function main() {
       // 4: Offline retry state screenshot
       const offlineCtx = await browser.newContext({
         viewport: { width: 1280, height: 800 },
-        permissions: ["microphone"],
+        permissions: ["camera", "microphone"],
       });
       const offlinePage = await offlineCtx.newPage();
       await offlinePage.goto(BASE_URL);

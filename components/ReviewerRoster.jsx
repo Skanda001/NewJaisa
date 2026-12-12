@@ -3,6 +3,7 @@
 import { Fragment, useState } from "react";
 import Link from "next/link";
 import ThemeToggle from "@/components/ThemeToggle.jsx";
+import SnapshotThumbnail from "./SnapshotThumbnail.jsx";
 import styles from "./ReviewerRoster.module.css";
 
 function getStatusClassName(status) {
@@ -155,6 +156,12 @@ export default function ReviewerRoster({ sessions = [] }) {
                             <span className={styles.metricPill}>
                               Noise: {summary.noiseCount ?? 0}
                             </span>
+                            <span className={styles.metricPill}>
+                              Devices: {summary.externalDeviceCount ?? 0}
+                            </span>
+                            <span className={styles.metricPill}>
+                              Proof Pics: {summary.violationProofCount ?? 0}
+                            </span>
                           </div>
                           <div className={styles.flagsRow}>
                             {summary.flags.length === 0 ? (
@@ -169,6 +176,32 @@ export default function ReviewerRoster({ sessions = [] }) {
                               ))
                             )}
                           </div>
+                          {Array.isArray(session.violationProofs) &&
+                            session.violationProofs.length > 0 && (
+                              <div
+                                className={styles.inlineProofStrip}
+                                aria-label="Violation proof previews"
+                              >
+                                {session.violationProofs
+                                  .slice(0, 3)
+                                  .map((proof) => (
+                                    <SnapshotThumbnail
+                                      key={proof.id}
+                                      src={proof.dataUrl}
+                                      alt={`${proof.label} proof`}
+                                      className={styles.inlineProofThumb}
+                                      fallbackClassName={
+                                        styles.inlineProofFallback
+                                      }
+                                    />
+                                  ))}
+                                {session.violationProofs.length > 3 && (
+                                  <span className={styles.inlineMoreBadge}>
+                                    +{session.violationProofs.length - 3}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                         </td>
                         <td>
                           {session.score === null ||
@@ -240,6 +273,18 @@ export default function ReviewerRoster({ sessions = [] }) {
                                     {summary.noiseCount ?? 0}
                                   </li>
                                   <li>
+                                    External Devices / Displays:{" "}
+                                    {summary.externalDeviceCount ?? 0}
+                                  </li>
+                                  <li>
+                                    Camera Obstructions / Losses:{" "}
+                                    {summary.cameraIssueCount ?? 0}
+                                  </li>
+                                  <li>
+                                    Violation Proof Photos:{" "}
+                                    {summary.violationProofCount ?? 0}
+                                  </li>
+                                  <li>
                                     Total Recorded Events:{" "}
                                     {session.eventCount ?? 0}
                                   </li>
@@ -248,6 +293,48 @@ export default function ReviewerRoster({ sessions = [] }) {
                                     {session.late ? "Yes" : "No"}
                                   </li>
                                 </ul>
+
+                                {Array.isArray(session.violationProofs) &&
+                                  session.violationProofs.length > 0 && (
+                                    <div className={styles.quickProofBlock}>
+                                      <strong>Violation Camera Proof</strong>
+                                      <div className={styles.quickProofGrid}>
+                                        {session.violationProofs.map((proof) => (
+                                          <figure
+                                            key={proof.id}
+                                            className={styles.quickProofCard}
+                                          >
+                                            <SnapshotThumbnail
+                                              src={proof.dataUrl}
+                                              alt={`${proof.label} proof at ${
+                                                proof.offset ?? "+00:00"
+                                              }`}
+                                              className={styles.quickProofImg}
+                                              fallbackClassName={
+                                                styles.quickProofFallback
+                                              }
+                                            />
+                                            <figcaption
+                                              className={
+                                                styles.quickProofCaption
+                                              }
+                                            >
+                                              <span
+                                                className={
+                                                  styles.quickProofBadge
+                                                }
+                                              >
+                                                {proof.label}
+                                              </span>
+                                              <span>
+                                                {proof.offset ?? "+00:00"}
+                                              </span>
+                                            </figcaption>
+                                          </figure>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  )}
                               </div>
                             </div>
                           </td>

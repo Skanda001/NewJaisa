@@ -3,9 +3,22 @@ import { ApiError } from "@/lib/client/api.js";
 import {
   computeAudioMetrics,
   createNoiseDetector,
-  requestMicrophoneStream,
-  stopMediaStream,
 } from "@/lib/client/audioMonitor.js";
+import {
+  analyzeFrameLuminance,
+  captureProofSnapshot,
+  computeFrameGrid,
+  evaluateCameraGridAnomaly,
+  probeVideoFrameBlocked,
+  requestCameraAndMicStream,
+  stopMediaStream,
+} from "@/lib/client/cameraMonitor.js";
+import {
+  checkExtendedDisplay,
+  classifyMediaDevices,
+  createExternalDeviceMonitor,
+  diffConnectedDevices,
+} from "@/lib/client/deviceMonitor.js";
 import {
   buildClipboardPayload,
   extractCopyLength,
@@ -211,12 +224,12 @@ describe("Client telemetry modules", () => {
     });
   });
 
-  it("UC-02: requestMicrophoneStream requests audio-only permissions and stopMediaStream stops tracks", async () => {
-    const unsupported = await requestMicrophoneStream({ mediaDevices: null });
+  it("UC-02: cameraMonitor validates camera permissions, detects blocked lenses, and captures violation proofs silently", async () => {
+    const unsupported = await requestCameraAndMicStream({ mediaDevices: null });
     expect(unsupported.ok).toBe(false);
     expect(unsupported.code).toBe("MEDIA_UNSUPPORTED");
 
-    const denied = await requestMicrophoneStream({
+    const denied = await requestCameraAndMicStream({
       mediaDevices: {
         getUserMedia: async () => {
           const err = new Error("Denied");
@@ -226,34 +239,147 @@ describe("Client telemetry modules", () => {
       },
     });
     expect(denied.ok).toBe(false);
-    expect(denied.code).toBe("NotAllowedError");
+    expect(denied.code).toBe("PERMISSION_DENIED");
 
-    const stopEmpty = vi.fn();
-    const emptyAudio = await requestMicrophoneStream({
-      mediaDevices: {
-        getUserMedia: async () => ({
-          getAudioTracks: () => [],
-          getTracks: () => [{ stop: stopEmpty }],
-        }),
-      },
-    });
-    expect(emptyAudio.ok).toBe(false);
-    expect(emptyAudio.code).toBe("MISSING_AUDIO_TRACK");
-    expect(stopEmpty).toHaveBeenCalledTimes(1);
-
-    const stopAudio = vi.fn();
-    const fakeStream = {
-      getAudioTracks: () => [{ stop: stopAudio }],
-      getTracks: () => [{ stop: stopAudio }],
+    // Fallback to video-only when microphone hardware is not found.
+    const stopVideo = vi.fn();
+    const videoOnlyStream = {
+      getVideoTracks: () => [{ stop: stopVideo }],
+      getAudioTracks: () => [],
+      getTracks: () => [{ stop: stopVideo }],
     };
-    const getUserMedia = vi.fn(async () => fakeStream);
-    const granted = await requestMicrophoneStream({
-      mediaDevices: { getUserMedia },
+    const getUserMediaFallback = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error("No mic"), { name: "NotFoundError" }))
+      .mockResolvedValueOnce(videoOnlyStream);
+
+    const videoOnly = await requestCameraAndMicStream({
+      mediaDevices: { getUserMedia: getUserMediaFallback },
     });
-    expect(granted.ok).toBe(true);
-    expect(getUserMedia).toHaveBeenCalledWith({ audio: true });
-    stopMediaStream(granted.stream);
-    expect(stopAudio).toHaveBeenCalledTimes(1);
+    expect(videoOnly.ok).toBe(true);
+    expect(getUserMediaFallback).toHaveBeenNthCalledWith(1, {
+      video: true,
+      audio: true,
+    });
+    expect(getUserMediaFallback).toHaveBeenNthCalledWith(2, { video: true });
+    stopMediaStream(videoOnly.stream);
+    expect(stopVideo).toHaveBeenCalledTimes(1);
+
+    // Luminance detector flags dark covered lens and passes illuminated frames.
+    const darkBytes = new Uint8ClampedArray(16 * 4).fill(2);
+    expect(analyzeFrameLuminance(darkBytes).isBlocked).toBe(true);
+    const brightBytes = new Uint8ClampedArray(16 * 4).map((_, idx) =>
+      idx % 4 === 3 ? 255 : idx % 32 < 16 ? 40 : 180
+    );
+    expect(analyzeFrameLuminance(brightBytes).isBlocked).toBe(false);
+
+    // Capture silent proof snapshot from live hidden video and fallback gracefully if missing.
+    const drawImage = vi.fn();
+    const fillText = vi.fn();
+    const fakeCanvas = {
+      width: 0,
+      height: 0,
+      getContext: () => ({
+        fillStyle: "",
+        strokeStyle: "",
+        lineWidth: 0,
+        font: "",
+        drawImage,
+        fillRect: vi.fn(),
+        strokeRect: vi.fn(),
+        fillText,
+        getImageData: () => ({ data: brightBytes }),
+      }),
+      toDataURL: (mime) =>
+        mime === "image/jpeg" ? "data:image/jpeg;base64,/9j/AAAA" : "",
+    };
+
+    const proof = captureProofSnapshot({
+      videoEl: { videoWidth: 320, videoHeight: 240, readyState: 4 },
+      reason: "tab_switch",
+      detail: "Switched tab",
+      violation: true,
+      timestamp: 1_700_000_000_000,
+      doc: { createElement: () => fakeCanvas },
+    });
+    expect(drawImage).toHaveBeenCalled();
+    expect(fillText).toHaveBeenCalled();
+    expect(proof).toMatchObject({
+      dataUrl: "data:image/jpeg;base64,/9j/AAAA",
+      source: "webcam",
+      violation: true,
+      reason: "tab_switch",
+      detail: "Switched tab",
+      isBlocked: false,
+    });
+
+    const unavailableProof = captureProofSnapshot({
+      videoEl: null,
+      reason: "camera_unavailable",
+      detail: "Camera revoked",
+      doc: null,
+    });
+    expect(unavailableProof.source).toBe("unavailable");
+    expect(unavailableProof.violation).toBe(true);
+    expect(
+      unavailableProof.dataUrl.startsWith("data:image/jpeg;base64,")
+    ).toBe(true);
+
+    expect(probeVideoFrameBlocked(null).ready).toBe(false);
+    const blockedCheck = probeVideoFrameBlocked(
+      { videoWidth: 160, videoHeight: 120, readyState: 4 },
+      {
+        doc: {
+          createElement: () => ({
+            width: 0,
+            height: 0,
+            getContext: () => ({
+              drawImage: vi.fn(),
+              getImageData: () => ({ data: darkBytes }),
+            }),
+          }),
+        },
+      }
+    );
+    expect(blockedCheck.ready).toBe(true);
+    expect(blockedCheck.isBlocked).toBe(true);
+
+    // 8x6 spatial camera grid detects bright phone glare and held object occlusions against baseline.
+    const baseline = new Array(48).fill(85);
+    const calmGrid = evaluateCameraGridAnomaly(
+      new Array(48).fill(87),
+      baseline,
+      { isBlocked: false }
+    );
+    expect(calmGrid.kind).toBeNull();
+
+    const phoneGlareCells = [...baseline];
+    phoneGlareCells[20] = 230;
+    phoneGlareCells[21] = 225;
+    phoneGlareCells[28] = 220;
+    const glareRes = evaluateCameraGridAnomaly(phoneGlareCells, baseline, {
+      isBlocked: false,
+    });
+    expect(glareRes).toMatchObject({
+      kind: "external_device",
+      subtype: "phone_screen_glare",
+    });
+
+    const darkDeviceCells = [...baseline];
+    for (let idx = 10; idx < 22; idx++) {
+      darkDeviceCells[idx] = 20;
+    }
+    const objRes = evaluateCameraGridAnomaly(darkDeviceCells, baseline, {
+      isBlocked: false,
+    });
+    expect(objRes).toMatchObject({
+      kind: "external_device",
+      subtype: "camera_device_object",
+    });
+
+    const syntheticRgba = new Uint8ClampedArray(160 * 120 * 4).fill(90);
+    const gridOut = computeFrameGrid(syntheticRgba, 160, 120);
+    expect(gridOut).toHaveLength(48);
   });
 
   it("UC-02: audioMonitor ignores quiet room baseline and logs sustained background noise with cooldown", () => {
@@ -395,5 +521,85 @@ describe("Client telemetry modules", () => {
       gaveUpAfterRetries: true,
     });
     expect(alwaysFail).toHaveBeenCalledTimes(3);
+  });
+
+  it("UC-02: deviceMonitor detects extended displays, virtual/external devices, and hot-plugged peripherals", async () => {
+    expect(checkExtendedDisplay({ isExtended: false }).extended).toBe(false);
+    expect(checkExtendedDisplay({ isExtended: true })).toMatchObject({
+      extended: true,
+      subtype: "external_display",
+    });
+
+    const classified = classifyMediaDevices([
+      { deviceId: "f1", kind: "videoinput", label: "Fake Video Capture" },
+      { deviceId: "cam-1", kind: "videoinput", label: "Integrated Webcam" },
+      { deviceId: "cam-2", kind: "videoinput", label: "OBS Virtual Camera" },
+      { deviceId: "aud-1", kind: "audiooutput", label: "AirPods Pro (Bluetooth)" },
+    ]);
+    expect(classified.map((c) => c.subtype)).toEqual([
+      "virtual_driver",
+      "external_peripheral",
+      "multiple_cameras",
+    ]);
+
+    const diff = diffConnectedDevices(
+      [{ deviceId: "mic-1", kind: "audioinput", label: "Internal Mic" }],
+      [
+        { deviceId: "mic-1", kind: "audioinput", label: "Internal Mic" },
+        { deviceId: "usb-1", kind: "videoinput", label: "Elgato Cam Link" },
+      ]
+    );
+    expect(diff.added).toHaveLength(1);
+    expect(diff.added[0].label).toBe("Elgato Cam Link");
+
+    const screenListeners = new Map();
+    const mdListeners = new Map();
+    let deviceList = [
+      { deviceId: "cam-1", kind: "videoinput", label: "Integrated Webcam" },
+    ];
+    let now = 1000;
+    const detections = [];
+
+    const monitor = createExternalDeviceMonitor({
+      win: {
+        screen: {
+          isExtended: true,
+          addEventListener: (ev, fn) => screenListeners.set(ev, fn),
+          removeEventListener: (ev) => screenListeners.delete(ev),
+        },
+      },
+      nav: {
+        mediaDevices: {
+          enumerateDevices: async () => deviceList,
+          addEventListener: (ev, fn) => mdListeners.set(ev, fn),
+          removeEventListener: (ev) => mdListeners.delete(ev),
+        },
+      },
+      onExternalDevice: (evt) => detections.push(evt),
+      cooldownMs: 10_000,
+      nowFn: () => now,
+    });
+
+    await monitor.start();
+    expect(detections.map((d) => d.subtype)).toEqual(["external_display"]);
+
+    // Hot-plugging external USB headset triggers device_hotplug without duplicate peripheral alert.
+    now = 3000;
+    deviceList = [
+      ...deviceList,
+      { deviceId: "usb-bt-1", kind: "audioinput", label: "Sony WH-1000XM5 (Bluetooth)" },
+    ];
+    await mdListeners.get("devicechange")?.();
+    // Wait microtask queue for async enumerateDevices in listener.
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(detections.map((d) => d.subtype)).toEqual([
+      "external_display",
+      "device_hotplug",
+    ]);
+
+    monitor.stop();
+    expect(screenListeners.size).toBe(0);
+    expect(mdListeners.size).toBe(0);
   });
 });

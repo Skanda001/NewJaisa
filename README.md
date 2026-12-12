@@ -68,7 +68,7 @@ npm run dev
 
 ```mermaid
 flowchart LR
-  C["Candidate Browser (/ and /assessment)"] -->|"AudioContext + Focus/Clipboard Queue"| CL["lib/client (clock, focus, audio, clipboard, submit)"]
+  C["Candidate Browser (/ and /assessment)"] -->|"getUserMedia + AudioContext + Hidden Camera"| CL["lib/client (clock, focus, audio, cameraMonitor, submit)"]
   CL -->|"Bearer Token JSON APIs"| API["app/api/sessions/*"]
   R["Reviewer Browser (/reviewer*)"] -->|"HTTP Basic Auth"| PX["proxy.js"]
   PX -->|"Authorized"| RP["Reviewer Pages & APIs"]
@@ -87,10 +87,10 @@ All scripts avoid inline environment variables so they run identically on Window
 | Command | Purpose | Verified Result |
 | --- | --- | --- |
 | `npm run lint` | Run ESLint (`eslint-config-next`) | Passed (`0` errors, `0` warnings) |
-| `npm run test` | Run Vitest unit & integration suites (`tests/unit`, `tests/integration`) | `9` files, `33` tests passed |
-| `npm run test:coverage` | Run Vitest with V8 coverage (`@vitest/coverage-v8`) | `9` files, `33` tests passed (`81.96%` statements, `71.17%` branches, `81.5%` functions) |
+| `npm run test` | Run Vitest unit & integration suites (`tests/unit`, `tests/integration`) | `9` files, `34` tests passed |
+| `npm run test:coverage` | Run Vitest with V8 coverage (`@vitest/coverage-v8`) | `9` files, `34` tests passed (`80.33%` statements, `68.91%` branches, `80.88%` functions) |
 | `npm run build` | Production build (all DB-backed pages/GET APIs marked `ƒ Dynamic`) | Compiled cleanly (`0` warnings) |
-| `npm run test:e2e` | Run Playwright E2E suite against 2 production servers (`900s` & `6s` duration) | `6 passed` (`18 passed` across `--repeat-each=3`) |
+| `npm run test:e2e` | Run Playwright E2E suite against 2 production servers (`900s` & `6s` duration) | `8 passed` (`24 passed` across `--repeat-each=3`) |
 
 ---
 
@@ -98,7 +98,8 @@ All scripts avoid inline environment variables so they run identically on Window
 
 - **One attempt per normalized email:** Repeat starts with the same email return `409 Conflict` so candidates cannot reset the authoritative server clock.
 - **Any non-empty Basic Auth username:** `proxy.js` and reviewer API routes accept any non-empty username paired with `REVIEWER_PASSWORD` using constant-time SHA-256 digest comparison.
-- **Microphone background-noise monitoring (no camera monitoring):** During the workspace session, `lib/client/audioMonitor.js` requests audio-only permissions (`navigator.mediaDevices.getUserMedia({ audio: true })`) and runs a Web Audio `AnalyserNode` RMS/dBFS detector with sustain + cooldown gating (`10s`) to flag sustained background noise (`background_noise`), degrading gracefully if a microphone is unavailable. Playwright E2E uses Chromium's `--use-fake-ui-for-media-stream` and `--use-fake-device-for-media-stream` flags to verify the real audio monitoring pipeline headlessly.
+- **Silent violation-proof camera & background audio monitoring:** Onboarding verifies camera access (`navigator.mediaDevices.getUserMedia({ video: true, audio: true })` with video-only fallback when no mic exists) before starting the server timer. During `/assessment`, an offscreen hidden `<video>` decodes camera frames without showing any video preview or images to the candidate, capturing timestamped JPEG proof frames only when violations trigger (`integrity_blur`, `integrity_focus`, `>100` char paste/drop/copy, `background_noise`, `external_device`, or camera lens blockage/loss) alongside Web Audio `AnalyserNode` RMS/dBFS noise detection (`lib/client/audioMonitor.js`). Playwright E2E uses Chromium's `--use-fake-ui-for-media-stream` and `--use-fake-device-for-media-stream` flags to test the live media pipeline headlessly.
+- **External device, display & phone glare detection:** `lib/client/deviceMonitor.js` checks `screen.isExtended` (`screen.change`), `navigator.mediaDevices.enumerateDevices()` (`devicechange` hot-plug diffing, virtual drivers such as OBS/DroidCam/VB-Cable, multiple cameras, external/Bluetooth/HDMI peripherals), and optional WebUSB/WebHID `connect` events; additionally, `lib/client/cameraMonitor.js` scans the live hidden `<video>` feed every `1s` on an `8x6` spatial luminance grid (`inspectCameraFrame` / `evaluateCameraGridAnomaly`) to detect bright handheld phone/screen glare (`phone_screen_glare`), sustained device/object occlusion (`camera_device_object`), or blocked lenses (`camera_blocked`), emitting `external_device` flags paired with silent `320x240` proof photos visible immediately in the `/reviewer` roster and `/reviewer/sessions/[id]`.
 - **Copy/cut/paste telemetry:** Tracks `clipboard_copy` (`copy`/`cut`) and `clipboard_paste` (`paste`/`drop`) character lengths without capturing clipboard contents.
 - **Separate per-session log files:** In addition to SQLite (`sessions` + `events`), every session writes an isolated append-only `.jsonl` log (`data/<dbBase>-logs/<sessionId>.jsonl`) downloadable via `GET /api/reviewer/sessions/:id/log`.
 - **Single-tab Web Lock in queued mode:** `acquireWorkspaceLock` requests an exclusive lock in queued mode and releases it on effect cleanup so React StrictMode double mounts in development never self-block, while concurrent second tabs remain blocked and idle.
@@ -108,9 +109,9 @@ All scripts avoid inline environment variables so they run identically on Window
 
 ## Known Limitations
 
-- **Client telemetry can be blocked or spoofed:** Browser extensions, DevTools, or virtual microphone drivers can alter audio or telemetry signals; server deadlines (`expires_at + 10s grace`) remain authoritative.
-- **No continuous audio or video recording:** Camera/webcam capture is removed; only background-noise spike metadata, focus/tab switches, and copy/cut/paste character counts are persisted to keep storage and bandwidth lightweight.
-- **Second devices are undetectable:** Using an external phone or secondary computer outside the browser session cannot be observed by client-side telemetry.
+- **Client telemetry can be blocked or spoofed:** Browser extensions, DevTools, or virtual camera/microphone drivers can alter media or telemetry signals; server deadlines (`expires_at + 10s grace`) remain authoritative.
+- **Violation-only camera evidence (no continuous video recording):** Camera frames are captured only on proctoring violations (or lens obstruction/loss) and surfaced with reason badges to reviewers in **Quick Report** and `/reviewer/sessions/[id]`, keeping candidate distractions and bandwidth minimal.
+- **Air-gapped second devices are undetectable unless attached:** External monitors, hot-plugged USB/Bluetooth peripherals, and virtual camera drivers attached to the host browser are detected via Web APIs, whereas an isolated phone never paired or connected to the computer cannot be observed outside camera violation captures.
 
 ---
 

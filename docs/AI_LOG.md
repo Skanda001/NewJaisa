@@ -390,3 +390,42 @@ This log records every user prompt verbatim alongside a factual summary of actio
 - Rebuilt `components/OnboardingForm.jsx` and `components/OnboardingForm.module.css` with top navigation (`TestX`, section links, Light/Dark switcher, `Sign In`, `Get Started`), centered hero (`Conduct Exams. Securely. Smartly.`), `Start as Candidate →` and `Reviewer Dashboard →` actions, Candidate Onboarding check-in card, and bottom capability cards.
 - Updated `components/AssessmentWorkspace.jsx`, `components/AssessmentWorkspace.module.css`, `components/CodeEditor.module.css`, `components/ReviewerRoster.jsx`, `components/ReviewerRoster.module.css`, `components/SessionAuditView.jsx`, `components/SessionAuditView.module.css`, `components/HighlightedCode.module.css`, and `docs/WALKTHROUGH.md` to share the dark-first CSS variable design system and regenerated `docs/screenshots/`.
 - Verified `npm run lint` (`0` errors), `npm run test:coverage` (`9` files, `33` passed; `81.96%` statements), `npm run build` (`0` warnings, all DB routes `ƒ Dynamic`), and `npm run test:e2e -- --repeat-each=3` (`18/18` passed).
+
+---
+
+## Prompt 28
+
+> ok now add camera monitoring 
+> dont show it to the user just record flags and then show it with proof to the reviewer
+> take camera access
+> reviewer need the pics of violation
+
+**Summary:** Implemented silent camera access verification and violation-triggered photographic proof without exposing any camera preview or snapshots to the candidate:
+- Added `lib/client/cameraMonitor.js` (`requestCameraAndMicStream` with video-only fallback when no mic exists, `analyzeFrameLuminance` and `probeVideoFrameBlocked` for covered/dark lens detection, and `captureProofSnapshot` drawing `320x240` offscreen JPEG proof frames with timestamp + violation reason overlay) and removed duplicate stream helpers from `lib/client/audioMonitor.js`.
+- Updated `components/OnboardingForm.jsx` to verify camera access via `getUserMedia` before starting the server timer, and updated `components/AssessmentWorkspace.jsx` & `AssessmentWorkspace.module.css` to attach an invisible offscreen `<video>` element (`opacity: 0.001`, `left: -9999px`) that captures silent violation proof frames on `integrity_blur` (`tab_switch`), `integrity_focus` (`tab_return`), `>100` char paste/drop/copy (`large_paste` / `large_copy`), sustained `background_noise`, track loss (`camera_unavailable`), and dark/occluded frames (`camera_blocked`).
+- Updated `lib/services/validation.js`, `lib/services/assessment.js`, `lib/services/sessions.js`, `components/ReviewerRoster.jsx`, and `components/SessionAuditView.jsx` to extract `violationProofs` without double-counting attached triggers and display them in both `/reviewer` (**Proof Pics** + expandable **Quick Report** gallery) and `/reviewer/sessions/[id]` (**Violation Camera Proof** gallery + amber timeline cards).
+- Updated unit, integration, and Playwright E2E tests (`playwright.config.mjs`, `tests/unit/telemetry.test.js`, `tests/unit/validation.test.js`, `tests/unit/assessment.test.js`, `tests/integration/api-routes.test.js`, `tests/e2e/assessment.spec.js`), regenerated `docs/screenshots/`, updated `README.md`, `docs/WALKTHROUGH.md`, and `docs/TEST_MATRIX.md`, and verified `npm run lint` (`0` errors), `npm run test:coverage` (`9` files, `33` passed; `80.85%` statements, `70.47%` branches, `82.22%` functions), `npm run build` (`0` warnings), and `npm run test:e2e -- --repeat-each=3` (`18/18` passed).
+
+---
+
+## Prompt 29
+
+> add external device detection also
+
+**Summary:** Added client-side external display and peripheral device detection paired with silent violation proof capture and reviewer reporting:
+- Created `lib/client/deviceMonitor.js` (`checkExtendedDisplay`, `classifyMediaDevices`, `diffConnectedDevices`, `createExternalDeviceMonitor`) to detect secondary/extended displays (`screen.isExtended` & `change` events), hot-plugged audio/video hardware (`navigator.mediaDevices` `devicechange` diffing with cooldown/deduplication), virtual camera/audio drivers (`OBS`, `DroidCam`, `ManyCam`, `VB-Cable`, `VoiceMeeter`, etc.), multi-camera setups, external Bluetooth/HDMI peripherals, and WebUSB/WebHID `connect` events.
+- Added `"external_device"` to `EVENT_TYPES` (`lib/services/constants.js`), payload validation (`lib/services/validation.js`), and analysis/flag rules (`lib/services/assessment.js` tracking `externalDeviceCount`, `EXTERNAL_DEVICE` flag, and `External Device / Display` proof reason label).
+- Wired silent detection into `components/AssessmentWorkspace.jsx` (recording both `external_device` telemetry and a silent camera proof pic), updated consent copy in `components/OnboardingForm.jsx`, and displayed `Devices` / `External Devices` metrics + timeline entries in `components/ReviewerRoster.jsx` and `components/SessionAuditView.jsx`.
+- Added unit, integration, and a 7th Playwright E2E test covering external display + Bluetooth device hot-plug verification (`npm run lint`: `0` errors; `npm run test:coverage`: `9` files, `34` passed with `80.91%` statements / `69.67%` branches / `81%` functions; `npm run build`: `0` warnings; `npm run test:e2e -- --repeat-each=3`: `21/21` passed), refreshed screenshots, and updated docs.
+
+---
+
+## Prompt 30
+
+> phone detection is not working aslso no proof of violation for the reviewer
+
+**Summary:** Investigated live session logs (`data/demo-logs/*.jsonl`), identified that holding a phone in front of the webcam triggered zero events because of off-viewport `<video>` placement (`left: -9999px`) and lack of camera visual anomaly detection, and resolved both gaps without adding unapproved packages:
+- Moved `.hiddenCameraFeed` in `components/AssessmentWorkspace.module.css` inside the viewport (`right: 0; bottom: 0; width: 2px; height: 2px; opacity: 0.001; z-index: -1`) so Chrome continuously decodes live frames invisibly.
+- Added `8x6` spatial camera grid anomaly detection in `lib/client/cameraMonitor.js` (`computeFrameGrid`, `evaluateCameraGridAnomaly`, `inspectCameraFrame`) running every `1s` in `components/AssessmentWorkspace.jsx` (after a 1s auto-exposure warm-up) to detect glowing phone/screen glare (`phone_screen_glare`), sustained held object/device occlusions (`camera_device_object`), and covered lenses (`camera_blocked`), automatically capturing `320x240` Violation Camera Proof photos.
+- Added immediate inline violation proof thumbnail strips directly in flagged `/reviewer` rows (`components/ReviewerRoster.jsx`, `components/ReviewerRoster.module.css`) so reviewers see proof photos immediately on the dashboard in addition to Quick Report and `/reviewer/sessions/[id]`.
+- Added unit tests and an 8th Playwright E2E test using `canvas.captureStream()` (`tests/unit/telemetry.test.js`, `tests/e2e/assessment.spec.js`), documented Bug Entry 7 (`docs/BUG_LOG.md`), refreshed screenshots, and verified `npm run lint` (`0` errors), `npm run test:coverage` (`9` files, `34` passed; `80.33%` statements), `npm run build` (`0` warnings), and `npm run test:e2e -- --repeat-each=3` (`24/24` passed).

@@ -120,6 +120,74 @@ describe("Assessment timing, status, and telemetry flags", () => {
       "LARGE_COPY",
       "BACKGROUND_NOISE",
     ]);
+    // Violation proof snapshots surface in violationProofs without double-counting attached triggers,
+    // while camera_blocked increments cameraIssueCount and sets CAMERA_BLOCKED.
+    const withProofs = analyzeSessionTelemetry(baseSession, [
+      { id: 1, seq: 1, type: "integrity_blur", client_ts: 2000, payload: "{}" },
+      {
+        id: 2,
+        seq: 2,
+        type: "snapshot",
+        client_ts: 2000,
+        payload: JSON.stringify({
+          dataUrl: "data:image/jpeg;base64,/9j/AA==",
+          source: "webcam",
+          violation: true,
+          reason: "tab_switch",
+          detail: "Left assessment (blur)",
+        }),
+      },
+      {
+        id: 3,
+        seq: 3,
+        type: "snapshot",
+        client_ts: 5000,
+        payload: JSON.stringify({
+          dataUrl: "data:image/jpeg;base64,/9j/AA==",
+          source: "webcam",
+          violation: true,
+          reason: "camera_blocked",
+          detail: "Camera lens appears blocked",
+        }),
+      },
+      {
+        id: 4,
+        seq: 4,
+        type: "external_device",
+        client_ts: 6000,
+        payload: JSON.stringify({
+          subtype: "external_display",
+          label: "External Display Detected",
+          detail: "Secondary monitor detected",
+          deviceKind: "display",
+        }),
+      },
+      {
+        id: 5,
+        seq: 5,
+        type: "snapshot",
+        client_ts: 6000,
+        payload: JSON.stringify({
+          dataUrl: "data:image/jpeg;base64,/9j/AA==",
+          source: "webcam",
+          violation: true,
+          reason: "external_device",
+          detail: "Secondary monitor detected",
+        }),
+      },
+    ]);
+    expect(withProofs.summary.blurCount).toBe(1);
+    expect(withProofs.summary.cameraIssueCount).toBe(1);
+    expect(withProofs.summary.externalDeviceCount).toBe(1);
+    expect(withProofs.summary.violationProofCount).toBe(3);
+    expect(withProofs.summary.flaggedEventCount).toBe(3);
+    expect(withProofs.violationProofs).toHaveLength(3);
+    expect(withProofs.violationProofs[0].label).toBe("Tab / Window Switch");
+    expect(withProofs.violationProofs[2].label).toBe("External Device / Display");
+    expect(withProofs.summary.flags.map((f) => f.code)).toEqual([
+      "CAMERA_BLOCKED",
+      "EXTERNAL_DEVICE",
+    ]);
   });
 
   it("UC-06: produces safe fallback timeline entries for corrupt, unknown, missing, and empty telemetry", () => {

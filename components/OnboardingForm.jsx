@@ -6,6 +6,10 @@ import { useRouter } from "next/navigation";
 import ThemeToggle from "@/components/ThemeToggle.jsx";
 import { ApiError, startSession } from "@/lib/client/api.js";
 import {
+  requestCameraAndMicStream,
+  stopMediaStream,
+} from "@/lib/client/cameraMonitor.js";
+import {
   clearLastCompleted,
   hasActiveOrPendingSession,
   setActiveSession,
@@ -77,6 +81,17 @@ export default function OnboardingForm() {
     setSubmitting(true);
 
     try {
+      const mediaRes = await requestCameraAndMicStream();
+      if (!mediaRes.ok) {
+        setFormError(
+          mediaRes.message ||
+            "Camera access is required to start the assessment."
+        );
+        setSubmitting(false);
+        return;
+      }
+      stopMediaStream(mediaRes.stream);
+
       const result = await startSession(validation.data);
       clearLastCompleted();
       setActiveSession({
@@ -205,8 +220,9 @@ export default function OnboardingForm() {
               <ul>
                 <li>The timer starts as soon as you begin and runs for 15:00.</li>
                 <li>
-                  Tab switches, copy/paste counts, and microphone background
-                  noise are logged separately per session.
+                  Camera access, microphone background-noise, external
+                  displays/devices, tab switches, and clipboard activity are
+                  monitored and logged per session.
                 </li>
                 <li>Only one attempt is permitted per email address.</li>
               </ul>
@@ -280,8 +296,8 @@ export default function OnboardingForm() {
                   disabled={submitting}
                 />
                 <span>
-                  I consent to microphone background-noise, tab-switch, and
-                  clipboard monitoring during this assessment.
+                  I consent to camera, microphone, external device/display,
+                  tab-switch, and clipboard monitoring during this assessment.
                 </span>
               </label>
               {fieldErrors.consent && (
@@ -320,11 +336,11 @@ export default function OnboardingForm() {
           </article>
 
           <article id="how-it-works" className={styles.featureCard}>
-            <span className={styles.featureBadge}>02 • Audio Monitor</span>
-            <h3>Background Noise Spikes</h3>
+            <span className={styles.featureBadge}>02 • Audio & Proof Monitor</span>
+            <h3>Silent Violation Detection</h3>
             <p>
-              Browser-native RMS/dBFS microphone monitoring detects sustained
-              environmental noise without continuous audio or camera recording.
+              Browser-native background audio detection and silent violation-triggered
+              camera evidence capture without continuous video recording.
             </p>
           </article>
 

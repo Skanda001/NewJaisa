@@ -128,6 +128,27 @@ describe("Validation rules", () => {
     });
     expect(validSnapshot.valid).toBe(true);
 
+    const validViolationProof = validateTelemetryEvent({
+      clientEventId: "evt-5b",
+      seq: 6,
+      type: "snapshot",
+      clientTs: 2050,
+      payload: {
+        dataUrl: VALID_JPEG,
+        source: "webcam",
+        violation: true,
+        reason: "large_paste",
+        detail: "Pasted 140 characters into editor",
+      },
+    });
+    expect(validViolationProof.valid).toBe(true);
+    expect(validViolationProof.event.payload).toMatchObject({
+      source: "webcam",
+      violation: true,
+      reason: "large_paste",
+      detail: "Pasted 140 characters into editor",
+    });
+
     const validCopy = validateTelemetryEvent({
       clientEventId: "evt-6",
       seq: 6,
@@ -154,6 +175,25 @@ describe("Validation rules", () => {
       payload: { level: 250 },
     });
     expect(invalidNoise.valid).toBe(false);
+
+    const validExtDevice = validateTelemetryEvent({
+      clientEventId: "evt-9",
+      seq: 9,
+      type: "external_device",
+      clientTs: 2300,
+      payload: {
+        subtype: "external_display",
+        label: "External Display Detected",
+        detail: "Multiple monitors active",
+        deviceKind: "display",
+      },
+    });
+    expect(validExtDevice.valid).toBe(true);
+    expect(validExtDevice.event.payload).toMatchObject({
+      subtype: "external_display",
+      label: "External Display Detected",
+      deviceKind: "display",
+    });
 
     expect(validateEventsBatchBody({ events: [] }).valid).toBe(true);
     expect(validateEventsBatchBody({ events: "bad" }).valid).toBe(false);

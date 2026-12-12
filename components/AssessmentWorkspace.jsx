@@ -6,11 +6,14 @@ import { useRouter } from "next/navigation";
 import CodeEditor from "@/components/CodeEditor.jsx";
 import ThemeToggle from "@/components/ThemeToggle.jsx";
 import { ApiError, fetchSessionMe } from "@/lib/client/api.js";
+import { startMicrophoneMonitor } from "@/lib/client/audioMonitor.js";
 import {
-  requestMicrophoneStream,
-  startMicrophoneMonitor,
+  captureProofSnapshot,
+  inspectCameraFrame,
+  requestCameraAndMicStream,
   stopMediaStream,
-} from "@/lib/client/audioMonitor.js";
+} from "@/lib/client/cameraMonitor.js";
+import { createExternalDeviceMonitor } from "@/lib/client/deviceMonitor.js";
 import {
   buildClipboardPayload,
   extractCopyLength,
@@ -40,10 +43,16 @@ import {
   setLastCompleted,
 } from "@/lib/client/storage.js";
 import { createSubmitManager } from "@/lib/client/submission.js";
-import { ASSESSMENT_QUESTION, STARTER_CODE } from "@/lib/services/constants.js";
+import {
+  ASSESSMENT_QUESTION,
+  LARGE_PASTE_THRESHOLD,
+  STARTER_CODE,
+} from "@/lib/services/constants.js";
 import styles from "./AssessmentWorkspace.module.css";
 
 const FLUSH_INTERVAL_MS = 4_000;
+const CAMERA_CHECK_INTERVAL_MS = 1_000;
+const CAMERA_ISSUE_COOLDOWN_MS = 20_000;
 
 export default function AssessmentWorkspace() {
   const router = useRouter();
@@ -61,14 +70,20 @@ export default function AssessmentWorkspace() {
 
   const clockRef = useRef(null);
   const codeRef = useRef(code);
+  const hiddenVideoRef = useRef(null);
   const streamRef = useRef(null);
   const audioMonitorRef = useRef(null);
+  const deviceMonitorRef = useRef(null);
   const deadlineCancelRef = useRef(null);
   const displayTimerRef = useRef(null);
   const queueRef = useRef(null);
   const trackerRef = useRef(null);
   const submitManagerRef = useRef(null);
   const flushTimerRef = useRef(null);
+  const cameraCheckTimerRef = useRef(null);
+  const lastCameraIssueAtRef = useRef(0);
+  const consecutiveAnomalyRef = useRef({ kind: null, count: 0 });
+  const cameraBaselineRef = useRef(null);
 
   useEffect(() => {
     codeRef.current = code;
@@ -78,12 +93,21 @@ export default function AssessmentWorkspace() {
     trackerRef.current?.stop();
     audioMonitorRef.current?.stop();
     audioMonitorRef.current = null;
+    deviceMonitorRef.current?.stop();
+    deviceMonitorRef.current = null;
     stopMediaStream(streamRef.current);
     streamRef.current = null;
+    if (hiddenVideoRef.current) {
+      hiddenVideoRef.current.srcObject = null;
+    }
 
     if (flushTimerRef.current) {
       clearInterval(flushTimerRef.current);
       flushTimerRef.current = null;
+    }
+    if (cameraCheckTimerRef.current) {
+      clearInterval(cameraCheckTimerRef.current);
+      cameraCheckTimerRef.current = null;
     }
     if (displayTimerRef.current) {
       clearInterval(displayTimerRef.current);
@@ -330,46 +354,201 @@ export default function AssessmentWorkspace() {
       });
     }
 
+    function recordViolationProof(reason, detail, ts = getServerNow(clockRef.current)) {
+      if (trackerRef.current?.getState().stopped || !queueRef.current) {
+        return;
+      }
+      const proof = captureProofSnapshot({
+        videoEl: hiddenVideoRef.current,
+        reason,
+        detail,
+        violation: true,
+        timestamp: ts,
+      });
+      queueRef.current.enqueue(
+        "snapshot",
+        {
+          dataUrl: proof.dataUrl,
+          source: proof.source,
+          violation: true,
+          reason: proof.reason,
+          detail: proof.detail,
+        },
+        ts
+      );
+    }
+
     const tracker = createFocusTracker({
       sessionId: session.sessionId,
       getTimestamp: () => getServerNow(clockRef.current),
-      emitEvent: (type, payload, ts) => queue.enqueue(type, payload, ts),
+      emitEvent: (type, payload, ts) => {
+        queue.enqueue(type, payload, ts);
+        if (type === "integrity_blur") {
+          recordViolationProof(
+            "tab_switch",
+            `Left assessment (${payload?.source ?? "blur"})`,
+            ts
+          );
+        } else if (type === "integrity_focus") {
+          recordViolationProof(
+            "tab_return",
+            `Returned to assessment (${payload?.source ?? "focus"})`,
+            ts
+          );
+        }
+      },
     });
     trackerRef.current = tracker;
     tracker.restoreOnLoad();
 
-    async function startAudioMonitoring() {
-      const micRes = await requestMicrophoneStream();
+    let cleanVideoEnded = null;
+
+    async function startSilentProctoring() {
+      const mediaRes = await requestCameraAndMicStream();
       if (cancelled || tracker.getState().stopped) {
-        stopMediaStream(micRes.stream);
+        stopMediaStream(mediaRes.stream);
         return;
       }
-      if (!micRes.ok) {
+      if (!mediaRes.ok) {
         setMicStatus("unavailable");
+        recordViolationProof(
+          "camera_unavailable",
+          mediaRes.message || "Camera access unavailable or revoked"
+        );
         return;
       }
-      streamRef.current = micRes.stream;
-      setMicStatus("active");
-      audioMonitorRef.current = startMicrophoneMonitor(micRes.stream, {
-        getTimestamp: () => getServerNow(clockRef.current),
-        onLevel: ({ level }) => {
-          if (!cancelled) {
-            setMicLevel(level);
+
+      streamRef.current = mediaRes.stream;
+      const hiddenVideo = hiddenVideoRef.current;
+      if (hiddenVideo) {
+        hiddenVideo.srcObject = mediaRes.stream;
+        await hiddenVideo.play().catch(() => {});
+      }
+
+      const [videoTrack] = mediaRes.stream.getVideoTracks();
+      if (videoTrack && typeof videoTrack.addEventListener === "function") {
+        const onTrackEnded = () => {
+          if (
+            !cancelled &&
+            !tracker.getState().stopped &&
+            Date.now() - lastCameraIssueAtRef.current >= CAMERA_ISSUE_COOLDOWN_MS
+          ) {
+            lastCameraIssueAtRef.current = Date.now();
+            recordViolationProof(
+              "camera_unavailable",
+              "Camera video track ended during assessment"
+            );
           }
-        },
-        onNoiseDetected: (payload) => {
-          if (!tracker.getState().stopped) {
+        };
+        videoTrack.addEventListener("ended", onTrackEnded);
+        cleanVideoEnded = () =>
+          videoTrack.removeEventListener("ended", onTrackEnded);
+      }
+
+      cameraBaselineRef.current = null;
+      consecutiveAnomalyRef.current = { kind: null, subtype: null, count: 0 };
+      let warmUpSkipped = false;
+
+      cameraCheckTimerRef.current = setInterval(() => {
+        if (cancelled || tracker.getState().stopped) {
+          return;
+        }
+        // Skip first warm-up tick unless lens is completely covered so auto-exposure stabilizes.
+        if (!warmUpSkipped) {
+          warmUpSkipped = true;
+          return;
+        }
+        const scan = inspectCameraFrame(
+          hiddenVideoRef.current,
+          cameraBaselineRef.current
+        );
+        if (!scan.ready) {
+          return;
+        }
+        cameraBaselineRef.current = scan.nextBaseline;
+
+        if (!scan.kind) {
+          consecutiveAnomalyRef.current = { kind: null, count: 0 };
+          return;
+        }
+
+        const prev = consecutiveAnomalyRef.current;
+        const nextCount = prev.subtype === scan.subtype ? prev.count + 1 : 1;
+        consecutiveAnomalyRef.current = {
+          kind: scan.kind,
+          subtype: scan.subtype,
+          count: nextCount,
+        };
+
+        if (
+          nextCount >= 2 &&
+          Date.now() - lastCameraIssueAtRef.current >= CAMERA_ISSUE_COOLDOWN_MS
+        ) {
+          lastCameraIssueAtRef.current = Date.now();
+          consecutiveAnomalyRef.current = { kind: null, subtype: null, count: 0 };
+          const ts = getServerNow(clockRef.current);
+
+          if (scan.kind === "external_device") {
             queue.enqueue(
-              "background_noise",
-              payload,
-              getServerNow(clockRef.current)
+              "external_device",
+              {
+                subtype: scan.subtype,
+                label: scan.label,
+                detail: scan.detail,
+                deviceKind: "camera_vision",
+              },
+              ts
+            );
+            recordViolationProof("external_device", scan.detail, ts);
+          } else {
+            recordViolationProof("camera_blocked", scan.detail, ts);
+          }
+        }
+      }, CAMERA_CHECK_INTERVAL_MS);
+
+      if (mediaRes.stream.getAudioTracks().length > 0) {
+        setMicStatus("active");
+        audioMonitorRef.current = startMicrophoneMonitor(mediaRes.stream, {
+          getTimestamp: () => getServerNow(clockRef.current),
+          onLevel: ({ level }) => {
+            if (!cancelled) {
+              setMicLevel(level);
+            }
+          },
+          onNoiseDetected: (payload) => {
+            if (!tracker.getState().stopped) {
+              const ts = getServerNow(clockRef.current);
+              queue.enqueue("background_noise", payload, ts);
+              recordViolationProof(
+                "background_noise",
+                `Background noise (${payload.level}%, peak ${payload.peakDb} dBFS)`,
+                ts
+              );
+            }
+          },
+        });
+      } else {
+        setMicStatus("unavailable");
+      }
+
+      const deviceMonitor = createExternalDeviceMonitor({
+        onExternalDevice: (payload) => {
+          if (!cancelled && !tracker.getState().stopped) {
+            const ts = getServerNow(clockRef.current);
+            queue.enqueue("external_device", payload, ts);
+            recordViolationProof(
+              "external_device",
+              payload.detail || payload.label,
+              ts
             );
           }
         },
       });
+      deviceMonitorRef.current = deviceMonitor;
+      await deviceMonitor.start();
     }
 
-    startAudioMonitoring();
+    startSilentProctoring();
 
     flushTimerRef.current = setInterval(() => {
       queue.flushOnce({ keepalive: false });
@@ -425,6 +604,7 @@ export default function AssessmentWorkspace() {
 
     return () => {
       cancelled = true;
+      cleanVideoEnded?.();
       submitManager.dispose();
       stopTelemetryAndTimers();
       window.removeEventListener("online", handleOnline);
@@ -453,52 +633,108 @@ export default function AssessmentWorkspace() {
     submitManagerRef.current?.initiate(codeRef.current);
   }
 
+  function captureClipboardProof(reason, detail, ts) {
+    if (!queueRef.current || trackerRef.current?.getState().stopped) {
+      return;
+    }
+    const proof = captureProofSnapshot({
+      videoEl: hiddenVideoRef.current,
+      reason,
+      detail,
+      violation: true,
+      timestamp: ts,
+    });
+    queueRef.current.enqueue(
+      "snapshot",
+      {
+        dataUrl: proof.dataUrl,
+        source: proof.source,
+        violation: true,
+        reason: proof.reason,
+        detail: proof.detail,
+      },
+      ts
+    );
+  }
+
   function handleEditorPaste(event) {
     if (locked || !queueRef.current) {
       return;
     }
+    const ts = getServerNow(clockRef.current);
     const length = extractPasteLength(event);
     queueRef.current.enqueue(
       "clipboard_paste",
       buildClipboardPayload("paste", length),
-      getServerNow(clockRef.current)
+      ts
     );
+    if (length > LARGE_PASTE_THRESHOLD) {
+      captureClipboardProof(
+        "large_paste",
+        `Pasted ${length} characters into editor`,
+        ts
+      );
+    }
   }
 
   function handleEditorCopy(event) {
     if (locked || !queueRef.current) {
       return;
     }
+    const ts = getServerNow(clockRef.current);
     const length = extractCopyLength(event);
     queueRef.current.enqueue(
       "clipboard_copy",
       buildClipboardPayload("copy", length),
-      getServerNow(clockRef.current)
+      ts
     );
+    if (length > LARGE_PASTE_THRESHOLD) {
+      captureClipboardProof(
+        "large_copy",
+        `Copied ${length} characters`,
+        ts
+      );
+    }
   }
 
   function handleEditorCut(event) {
     if (locked || !queueRef.current) {
       return;
     }
+    const ts = getServerNow(clockRef.current);
     const length = extractCopyLength(event);
     queueRef.current.enqueue(
       "clipboard_copy",
       buildClipboardPayload("cut", length),
-      getServerNow(clockRef.current)
+      ts
     );
+    if (length > LARGE_PASTE_THRESHOLD) {
+      captureClipboardProof(
+        "large_copy",
+        `Cut ${length} characters`,
+        ts
+      );
+    }
   }
 
   function handleEditorDrop(event) {
     if (locked || !queueRef.current) {
       return;
     }
+    const ts = getServerNow(clockRef.current);
     const length = extractDropLength(event);
     queueRef.current.enqueue(
       "clipboard_paste",
       buildClipboardPayload("drop", length),
-      getServerNow(clockRef.current)
+      ts
     );
+    if (length > LARGE_PASTE_THRESHOLD) {
+      captureClipboardProof(
+        "large_paste",
+        `Dragged ${length} characters into editor`,
+        ts
+      );
+    }
   }
 
   if (phase === "loading") {
@@ -554,6 +790,15 @@ export default function AssessmentWorkspace() {
 
   return (
     <div className={styles.page}>
+      <video
+        ref={hiddenVideoRef}
+        autoPlay
+        playsInline
+        muted
+        aria-hidden="true"
+        tabIndex={-1}
+        className={styles.hiddenCameraFeed}
+      />
       <header className={styles.topbar}>
         <div className={styles.topbarInner}>
           <div className={styles.identity}>

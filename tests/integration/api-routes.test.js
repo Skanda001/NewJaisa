@@ -485,11 +485,58 @@ describe("API Route Integration Tests", () => {
               clientTs: BASE_TIME + 2000,
               payload: { level: 38, peakDb: -11, durationMs: 1200 },
             },
+            {
+              clientEventId: "s1-proof",
+              seq: 3,
+              type: "snapshot",
+              clientTs: BASE_TIME + 2000,
+              payload: {
+                dataUrl: VALID_JPEG,
+                source: "webcam",
+                violation: true,
+                reason: "background_noise",
+                detail: "Background noise (38%, peak -11 dBFS)",
+              },
+            },
+            {
+              clientEventId: "s1-ext",
+              seq: 4,
+              type: "external_device",
+              clientTs: BASE_TIME + 3000,
+              payload: {
+                subtype: "external_display",
+                label: "External Display Detected",
+                detail: "Multiple or extended monitor active",
+                deviceKind: "display",
+              },
+            },
           ],
         },
         { Authorization: `Bearer ${s1.token}` }
       )
     );
+
+    // Reviewer detail includes extracted violationProofs and externalDeviceCount.
+    const detailS1 = await (
+      await reviewerSessionDetailRoute(
+        new Request(`http://localhost/api/reviewer/sessions/${s1.sessionId}`, {
+          headers: {
+            Authorization: basicAuthHeader(process.env.REVIEWER_PASSWORD),
+          },
+        }),
+        { params: Promise.resolve({ id: s1.sessionId }) }
+      )
+    ).json();
+    expect(detailS1.summary.violationProofCount).toBe(1);
+    expect(detailS1.summary.externalDeviceCount).toBe(1);
+    expect(detailS1.summary.flags.map((f) => f.code)).toContain("EXTERNAL_DEVICE");
+    expect(detailS1.violationProofs).toHaveLength(1);
+    expect(detailS1.violationProofs[0]).toMatchObject({
+      reason: "background_noise",
+      label: "Background Noise Detected",
+      source: "webcam",
+      dataUrl: VALID_JPEG,
+    });
 
     // Unauthenticated log download returns 401; malformed ID returns 404.
     const unauthLog = await reviewerSessionLogRoute(

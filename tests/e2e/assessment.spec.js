@@ -17,8 +17,9 @@ function basicAuthHeader(password, username = "reviewer") {
 }
 
 test.describe("TestX Proctored Assessment E2E", () => {
-  test("UC-01: Empty, whitespace, or invalid onboarding prevents session start", async ({
+  test("UC-01: Empty, whitespace, invalid, or denied camera onboarding prevents session start", async ({
     page,
+    browser,
   }) => {
     await page.goto(MAIN_BASE_URL);
 
@@ -42,6 +43,38 @@ test.describe("TestX Proctored Assessment E2E", () => {
       window.localStorage.getItem("proctor:activeSession")
     );
     expect(active).toBeNull();
+
+    // Denied camera access blocks session start so clock cannot begin without proctoring access.
+    const deniedCtx = await browser.newContext({ permissions: [] });
+    const deniedPage = await deniedCtx.newPage();
+    try {
+      await deniedPage.addInitScript(() => {
+        Object.defineProperty(navigator, "mediaDevices", {
+          configurable: true,
+          value: {
+            getUserMedia: async () => {
+              const err = new Error("Permission denied");
+              err.name = "NotAllowedError";
+              throw err;
+            },
+          },
+        });
+      });
+      await deniedPage.goto(MAIN_BASE_URL);
+      await deniedPage.getByLabel("Full Name").fill("Denied Camera");
+      await deniedPage.getByLabel("Email Address").fill(uniqueEmail("denied"));
+      await deniedPage.getByRole("checkbox").check();
+      await deniedPage.getByRole("button", { name: "Start Assessment" }).click();
+
+      await expect(
+        deniedPage
+          .getByRole("alert")
+          .filter({ hasText: "Camera permission was denied" })
+      ).toBeVisible();
+      await expect(deniedPage).toHaveURL(`${MAIN_BASE_URL}/`);
+    } finally {
+      await deniedCtx.close();
+    }
   });
 
   test("UC-01, UC-02, UC-03, UC-06: Happy path (start -> focus switch -> paste -> submit -> reviewer verifies)", async ({
@@ -68,7 +101,17 @@ test.describe("TestX Proctored Assessment E2E", () => {
     ).toBeVisible();
     await expect(page.getByText("Monitoring active")).toBeVisible();
     await expect(page.getByText("Mic", { exact: true })).toBeVisible();
-    await expect(page.getByLabel("Live webcam monitor")).toHaveCount(0);
+    // Candidate must NEVER see a camera preview or captured proof images.
+    await expect(page.locator("video")).toHaveCount(1);
+    const hiddenFeedBox = await page.locator("video").evaluate((el) => ({
+      opacity: getComputedStyle(el).opacity,
+      left: getComputedStyle(el).left,
+      readyState: el.readyState,
+      videoWidth: el.videoWidth,
+    }));
+    expect(Number(hiddenFeedBox.opacity)).toBeLessThan(0.01);
+    expect(hiddenFeedBox.videoWidth).toBeGreaterThan(0);
+    await expect(page.getByAltText(/snapshot|proof/i)).toHaveCount(0);
 
     const timer = page.getByRole("timer");
     await expect(timer).toHaveText(/^(15:00|14:5\d)$/);
@@ -146,10 +189,15 @@ test.describe("TestX Proctored Assessment E2E", () => {
       await expect(row).toContainText("Blurs: 1");
       await expect(row).toContainText("Large Pastes: 1");
       await expect(row).toContainText("Copies: 1");
+      await expect(row).toContainText("Proof Pics: 3");
+      await expect(row.locator("img").first()).toBeVisible();
 
       await row.getByRole("button", { name: "Quick Report" }).click();
       await expect(
         reviewerPage.getByText("Submitted Solution Preview")
+      ).toBeVisible();
+      await expect(
+        reviewerPage.getByText("Violation Camera Proof")
       ).toBeVisible();
 
       await row.getByRole("link", { name: "View Audit" }).click();
@@ -162,6 +210,22 @@ test.describe("TestX Proctored Assessment E2E", () => {
         reviewerPage.getByRole("region", { name: "Submitted code" })
       ).toContainText("firstUniqueChar");
 
+      const proofRegion = reviewerPage.getByRole("region", {
+        name: "Violation camera proof",
+      });
+      await expect(proofRegion).toContainText("3 photos captured");
+      await expect(
+        proofRegion.getByText("Tab / Window Switch")
+      ).toBeVisible();
+      await expect(
+        proofRegion.getByText("Large Paste / Drop (>100 chars)")
+      ).toBeVisible();
+      const firstProofLoaded = await proofRegion
+        .locator("img")
+        .first()
+        .evaluate((img) => img.complete && img.naturalWidth > 0);
+      expect(firstProofLoaded).toBe(true);
+
       await expect(
         reviewerPage.getByText("Focus Lost (integrity_blur)")
       ).toBeVisible();
@@ -173,6 +237,11 @@ test.describe("TestX Proctored Assessment E2E", () => {
       ).toBeVisible();
       await expect(
         reviewerPage.getByText("Clipboard Paste (115 characters)")
+      ).toBeVisible();
+      await expect(
+        reviewerPage
+          .getByText("Violation Proof — Tab / Window Switch")
+          .first()
       ).toBeVisible();
       await expect(
         reviewerPage.getByText("Paste or drop over 100 characters")
@@ -240,6 +309,7 @@ test.describe("TestX Proctored Assessment E2E", () => {
     expect(detailRes.status()).toBe(200);
     const detail = await detailRes.json();
     expect(detail.summary.blurCount).toBe(0);
+    expect(detail.violationProofs).toHaveLength(0);
   });
 
   test("UC-05: Double submit returns 409 and post-submit reload/back never reopen editor", async ({
@@ -390,5 +460,201 @@ test.describe("TestX Proctored Assessment E2E", () => {
     const detail = await detailRes.json();
     expect(detail.session.status).toBe("Submitted");
     expect(detail.session.code).toBe("// offline final solution");
+  });
+
+  test("UC-02, UC-06: External display and hot-plugged device trigger silent violation flag and camera proof for reviewer", async ({
+    browser,
+  }) => {
+    const email = uniqueEmail("extdev");
+    const extCtx = await browser.newContext({
+      permissions: ["camera", "microphone"],
+    });
+    const page = await extCtx.newPage();
+
+    try {
+      await page.addInitScript(() => {
+        Object.defineProperty(window.screen, "isExtended", {
+          configurable: true,
+          get: () => true,
+        });
+
+        let extraDevices = [];
+        const md = navigator.mediaDevices;
+        if (md && typeof md.enumerateDevices === "function") {
+          const origEnumerate = md.enumerateDevices.bind(md);
+          md.enumerateDevices = async () => {
+            const base = await origEnumerate();
+            return [...base, ...extraDevices];
+          };
+          window.__addFakeExternalDevice = () => {
+            extraDevices = [
+              {
+                deviceId: "usb-ext-mic-99",
+                groupId: "ext-grp",
+                kind: "audioinput",
+                label: "AirPods Pro (Bluetooth)",
+              },
+            ];
+            md.dispatchEvent(new Event("devicechange"));
+          };
+        }
+      });
+
+      await page.goto(MAIN_BASE_URL);
+      await page.getByLabel("Full Name").fill("External Device Candidate");
+      await page.getByLabel("Email Address").fill(email);
+      await page.getByRole("checkbox").check();
+      await page.getByRole("button", { name: "Start Assessment" }).click();
+
+      await expect(page).toHaveURL(`${MAIN_BASE_URL}/assessment`);
+      await expect(page.getByText("Mic", { exact: true })).toBeVisible();
+
+      await page.evaluate(() => window.__addFakeExternalDevice?.());
+
+      await expect(page.getByAltText(/snapshot|proof/i)).toHaveCount(0);
+      await expect(
+        page.getByText("External device or display detected")
+      ).toHaveCount(0);
+
+      await page.getByRole("button", { name: "Submit Assessment" }).click();
+      await expect(
+        page.getByRole("heading", { name: "TestX Assessment Submitted" })
+      ).toBeVisible();
+
+      const reviewerCtx = await browser.newContext({
+        httpCredentials: {
+          username: "reviewer",
+          password: E2E_REVIEWER_PASSWORD,
+        },
+      });
+      const reviewerPage = await reviewerCtx.newPage();
+      try {
+        await reviewerPage.goto(`${MAIN_BASE_URL}/reviewer`);
+        const row = reviewerPage.locator("tr", { hasText: email });
+        await expect(row).toBeVisible();
+        await expect(row).toContainText("Devices: 2");
+        await expect(row).toContainText("Proof Pics: 2");
+        await expect(row).toContainText("External device or display detected");
+
+        await row.getByRole("link", { name: "View Audit" }).click();
+        await expect(
+          reviewerPage.getByText("External Display Detected")
+        ).toBeVisible();
+        await expect(
+          reviewerPage.getByText("External Device Connected")
+        ).toBeVisible();
+        const proofRegion = reviewerPage.getByRole("region", {
+          name: "Violation camera proof",
+        });
+        await expect(proofRegion).toContainText("2 photos captured");
+        await expect(
+          proofRegion.getByText("External Device / Display").first()
+        ).toBeVisible();
+      } finally {
+        await reviewerCtx.close();
+      }
+    } finally {
+      await extCtx.close();
+    }
+  });
+
+  test("UC-02, UC-06: Camera bright-screen phone detection triggers silent flag and proof photo for reviewer", async ({
+    browser,
+  }) => {
+    const email = uniqueEmail("phonecam");
+    const camCtx = await browser.newContext({
+      permissions: ["camera", "microphone"],
+    });
+    const page = await camCtx.newPage();
+
+    try {
+      await page.addInitScript(() => {
+        const fakeCam = document.createElement("canvas");
+        fakeCam.width = 320;
+        fakeCam.height = 240;
+        const ctx = fakeCam.getContext("2d");
+        window.__phoneShown = false;
+
+        const paint = () => {
+          ctx.fillStyle = "#4b5563";
+          ctx.fillRect(0, 0, 320, 240);
+          if (window.__phoneShown) {
+            // Bright white rectangular smartphone screen held in center of view
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(95, 50, 120, 145);
+          }
+          requestAnimationFrame(paint);
+        };
+        paint();
+
+        const md = navigator.mediaDevices;
+        if (md && typeof md.getUserMedia === "function") {
+          md.getUserMedia = async () => fakeCam.captureStream(15);
+        }
+      });
+
+      await page.goto(MAIN_BASE_URL);
+      await page.getByLabel("Full Name").fill("Phone Camera Candidate");
+      await page.getByLabel("Email Address").fill(email);
+      await page.getByRole("checkbox").check();
+      await page.getByRole("button", { name: "Start Assessment" }).click();
+
+      await expect(page).toHaveURL(`${MAIN_BASE_URL}/assessment`);
+      // Wait for countdown to tick past warm-up + baseline capture (15:00 -> 14:57).
+      await expect(page.getByRole("timer")).toHaveText("14:57");
+
+      // Raise bright phone screen onto the live camera stream and wait for silent telemetry flush.
+      const eventFlushPromise = page.waitForResponse(async (res) => {
+        if (!res.url().includes("/api/sessions/events") || res.status() !== 200) {
+          return false;
+        }
+        const postBody = res.request().postData() || "";
+        return postBody.includes("phone_screen_glare");
+      });
+
+      await page.evaluate(() => {
+        window.__phoneShown = true;
+      });
+      await eventFlushPromise;
+
+      await page.getByRole("button", { name: "Submit Assessment" }).click();
+      await expect(
+        page.getByRole("heading", { name: "TestX Assessment Submitted" })
+      ).toBeVisible();
+
+      const reviewerCtx = await browser.newContext({
+        httpCredentials: {
+          username: "reviewer",
+          password: E2E_REVIEWER_PASSWORD,
+        },
+      });
+      const reviewerPage = await reviewerCtx.newPage();
+      try {
+        await reviewerPage.goto(`${MAIN_BASE_URL}/reviewer`);
+        const row = reviewerPage.locator("tr", { hasText: email });
+        await expect(row).toBeVisible();
+        await expect(row).toContainText("Devices: 1");
+        await expect(row).toContainText("Proof Pics: 1");
+        await expect(row.locator("img").first()).toBeVisible();
+
+        await row.getByRole("link", { name: "View Audit" }).click();
+        await expect(
+          reviewerPage.getByText("External Screen / Phone Detected")
+        ).toBeVisible();
+        const proofRegion = reviewerPage.getByRole("region", {
+          name: "Violation camera proof",
+        });
+        await expect(proofRegion).toContainText("1 photo captured");
+        const loaded = await proofRegion
+          .locator("img")
+          .first()
+          .evaluate((img) => img.complete && img.naturalWidth > 0);
+        expect(loaded).toBe(true);
+      } finally {
+        await reviewerCtx.close();
+      }
+    } finally {
+      await camCtx.close();
+    }
   });
 });
